@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.30.1 (2026-11-30)
+
+### Bug Fixes and Other Changes
+
+ * do not install the test package from the wheel
+
 ## v0.30.0 (2026-11-23)
 
 ### Features
