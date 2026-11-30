@@ -1088,6 +1088,23 @@ if (c == 3) {
         to_qiskit(qasm)
 
 
+def test_single_bit_sized_register_condition():
+    """Using a 1-bit sized register (bit[1]) as an unindexed condition should succeed."""
+    qasm = """
+OPENQASM 3.0;
+qubit[1] q;
+bit[1] c;
+c[0] = measure q[0];
+if (c == 1) {
+    h q[0];
+}
+"""
+    qc = to_qiskit(qasm)
+    if_ops = [inst for inst in qc.data if inst.operation.name == "if_else"]
+    assert len(if_ops) == 1
+    assert if_ops[0].operation.condition == (qc.clbits[0], True)
+
+
 def test_nested_if_else():
     """Nested if/else should produce an IfElseOp inside the outer IfElseOp's true body."""
     qasm = """
