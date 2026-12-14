@@ -10,9 +10,11 @@ from qiskit.circuit import (
     ClassicalRegister,
     ControlledGate,
     Gate,
+    IfElseOp,
     Instruction,
     Measure,
     QuantumCircuit,
+    WhileLoopOp,
 )
 from qiskit.converters import circuit_to_dag, dag_to_circuit
 from qiskit.dagcircuit import DAGCircuit
@@ -102,20 +104,29 @@ class ConsolidateClbits(TransformationPass):
     OpenQASM ``output`` declarations) are kept as-is.
 
     The underlying Clbit objects are reused as the new register's members, so
-    nothing on any DAGOpNode has to be rewired: Measure cargs and IfElseOp
-    conditions continue to point at the same bits, which are now also members
-    of ``"b"``. ``qasm3.dumps`` then emits ``bit[N] b;`` plus ``b[i]``
-    references automatically.
+    Measure cargs and single-bit conditions keep pointing at the same bits, which
+    are now also members of ``"b"``. ``qasm3.dumps`` then emits ``bit[N] b;`` plus
+    ``b[i]`` references automatically. A condition on a removed register, at any
+    nesting depth, becomes a condition on its one bit; registers of more than one
+    bit raise ``ValueError``.
 
     If ``"b"`` collides with an output variable or quantum register name, the
     fallback is ``"b0"``, ``"b1"``, ... — whichever is first not shadowed.
     """
 
     def run(self, dag: DAGCircuit) -> DAGCircuit:
-        """Consolidate plain classical bits into a single register."""
+        """Consolidate plain classical bits into a single register.
+
+        Raises:
+            ValueError: If a condition uses a removed register of more than one bit.
+        """
         if not dag.clbits:
             return dag
         output_names = set((dag.metadata or {}).get(_OUTPUT_VARIABLES_KEY, {}))
+        removed = {creg for creg in dag.cregs.values() if creg.name not in output_names}
+        for node in dag.op_nodes():
+            if getattr(node.op, "blocks", None):
+                dag.substitute_node(node, _condition_on_bits(node.op, removed))
         # Keep output-variable registers; drop the rest but keep their Clbits.
         kept_bits = set()
         for creg in list(dag.cregs.values()):
@@ -128,6 +139,40 @@ class ConsolidateClbits(TransformationPass):
             taken = output_names | set(dag.qregs)
             dag.add_creg(ClassicalRegister(name=_plain_register_name(taken), bits=plain))
         return dag
+
+
+def _condition_on_bits(op: Instruction, removed: set[ClassicalRegister]) -> Instruction:
+    """Return a copy of a ``.blocks``-carrying op with conditions on ``removed`` registers on bits.
+
+    A condition ``(register, value)`` on a one-bit register becomes ``(register[0], value)``,
+    in ``op`` and in every block nested in it. Conditions written as classical expressions
+    are left as they are.
+
+    Raises:
+        ValueError: If a condition uses a register in ``removed`` of more than one bit.
+    """
+    blocks = []
+    for block in op.blocks:
+        new_block = block.copy_empty_like()
+        for instruction in block.data:
+            if getattr(instruction.operation, "blocks", None):
+                operation = _condition_on_bits(instruction.operation, removed)
+                new_block.append(instruction.replace(operation=operation))
+            else:
+                new_block.append(instruction)
+        blocks.append(new_block)
+    new_op = op.replace_blocks(blocks)
+    if isinstance(new_op, (IfElseOp, WhileLoopOp)) and isinstance(new_op.condition, tuple):
+        register, value = new_op.condition
+        if isinstance(register, ClassicalRegister) and register in removed:
+            if len(register) != 1:
+                raise ValueError(
+                    f"The condition on register '{register.name}' can't be written for Braket. "
+                    "A condition may only use a register that holds a single measurement "
+                    "(one bit); condition on a single bit instead."
+                )
+            new_op.condition = (register[0], value)
+    return new_op
 
 
 def _plain_register_name(taken: set) -> str:

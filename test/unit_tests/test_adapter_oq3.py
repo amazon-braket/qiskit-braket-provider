@@ -3,6 +3,7 @@
 import re
 import warnings
 from collections.abc import Callable
+from contextlib import nullcontext
 from unittest.mock import Mock
 
 import numpy as np
@@ -1132,3 +1133,37 @@ def test_to_oq3_after_rename_gates_converts_ionq_angles_once() -> None:
     oq3 = to_oq3(RenameGates()(circuit), basis_gates={"gpi"})
 
     assert Circuit.from_ir(oq3) == Circuit().gpi(0, np.pi / 2)
+
+
+def _flag_condition_circuit() -> tuple[QuantumCircuit, ClassicalRegister]:
+    c = ClassicalRegister(2, "c")
+    flag = ClassicalRegister(1, "flag")
+    qc = QuantumCircuit(QuantumRegister(3, "q"), c, flag)
+    qc.measure([0, 1], c)
+    qc.measure(2, flag)
+    return qc, flag
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["top_level", "nested"])
+def test_to_oq3_condition_on_one_bit_register(nested: bool) -> None:
+    """A condition on a one-bit register becomes a condition on its bit in b, at any depth."""
+    qc, flag = _flag_condition_circuit()
+    outer = qc.if_test((qc.clbits[0], 1)) if nested else nullcontext()
+    with outer, qc.if_test((flag, 1)):
+        qc.x(0)
+
+    oq3 = to_oq3(qc, basis_gates=["x"])
+    assert "if (b[2]) {" in oq3
+    assert ("if (b[0]) {" in oq3) == nested
+
+
+def test_compile_to_oq3_rejects_condition_on_wide_register() -> None:
+    """A register used in a condition must hold a single measurement."""
+    circuit = QuantumCircuit(2, 2)
+    circuit.measure([0, 1], [0, 1])
+    # this is checking `ClassicalRegister(2, 'c') == 0`
+    with circuit.if_test((circuit.cregs[0], 0)):
+        circuit.x(0)
+
+    with pytest.raises(ValueError, match=r"register 'c'.*single measurement"):
+        compile_to_oq3(circuit)
