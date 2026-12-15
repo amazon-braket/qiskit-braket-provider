@@ -45,11 +45,11 @@ extend-select = [
     "YTT",    # flake8-2020
 ]
 extend-ignore = [
-    "error-suffix-on-exception-name",   # QiskitBraketException is public API
+    "exception-class-without-error-suffix",   # QiskitBraketException is public API
     "typing-only-first-party-import",  # imports used at runtime
     "typing-only-third-party-import",  # braket imports used at runtime in type annotations
-    "missing-type-args", # missing annotation on *args
-    "missing-type-kwargs", # missing annotation on **kwargs
+    "unannotated-args", # missing annotation on *args
+    "unannotated-kwargs", # missing annotation on **kwargs
 ]
 
 [tool.ruff.lint.isort]
