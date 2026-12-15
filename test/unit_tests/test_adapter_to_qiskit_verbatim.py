@@ -308,7 +308,7 @@ OPENQASM 3.0;
 box {
     h $0;
 """
-    with pytest.raises(Exception):  # ruff:ignore[assert-raises-exception]
+    with pytest.raises(Exception):  # ruff:ignore[assert-raises-exception-or-base-exception]
         to_qiskit(qasm)
 
 

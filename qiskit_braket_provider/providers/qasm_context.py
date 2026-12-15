@@ -321,7 +321,7 @@ class _QiskitProgramContext(AbstractProgramContext):
     def is_builtin_gate(self, name: str) -> bool:
         return name in _BRAKET_GATE_NAME_TO_QISKIT_GATE
 
-    def add_phase_instruction(self, target: int | list[int], phase_value: float) -> None:  # ruff:ignore[unused-method-argument]
+    def add_phase_instruction(self, target: int | list[int], phase_value: float) -> None:  # ruff:ignore[unused-method-parameter]
         self._active_circuit.global_phase += phase_value
 
     def add_gate_instruction(
@@ -500,7 +500,7 @@ class _QiskitProgramContext(AbstractProgramContext):
             return True
         return super().is_mcm_dependent(expression)
 
-    def iter_classical_scopes(self, expression: Expression):  # ruff:ignore[unused-method-argument]
+    def iter_classical_scopes(self, expression: Expression):  # ruff:ignore[unused-method-parameter]
         """Yield once since Qiskit circuit building doesn't do per-path branching."""
         yield
 

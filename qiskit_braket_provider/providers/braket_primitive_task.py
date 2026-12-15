@@ -83,7 +83,7 @@ class BraketPrimitiveTask(BasePrimitiveJob[PrimitiveResult[PubResult], JobStatus
         for task in self._tasks:
             try:
                 task.cancel()
-            except Exception as ex:  # ruff: ignore[blind-except]
+            except Exception as ex:  # ruff: ignore[catch-exception-or-base-exception]
                 warnings.warn(
                     f"Failed to cancel Braket task {task.id}: {ex}",
                     stacklevel=2,
