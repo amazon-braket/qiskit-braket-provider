@@ -146,7 +146,7 @@ def _condition_on_bits(op: Instruction, squashed: set[ClassicalRegister]) -> Ins
     """Return a copy of a ``.blocks``-carrying op with conditions on ``squashed`` registers on bits.
 
     In ``op`` and in every block nested in it, an ``IfElseOp`` condition ``(register, value)``
-    or ``register == 1`` on a one-bit squashed register becomes a condition on ``register[0]``.
+    or ``register == value`` on a one-bit squashed register becomes a condition on ``register[0]``.
 
     Raises:
         ValueError: If a condition uses more than one bit.
@@ -165,8 +165,8 @@ def _condition_on_bits(op: Instruction, squashed: set[ClassicalRegister]) -> Ins
     condition = new_op.condition if isinstance(new_op, IfElseOp) else None
     if isinstance(condition, expr.Binary) and condition.op is expr.Binary.Op.EQUAL:
         for var, value in ((condition.left, condition.right), (condition.right, condition.left)):
-            if isinstance(var, expr.Var) and isinstance(value, expr.Value) and value.value == 1:
-                condition = (var.var, 1) if var.var in squashed else condition
+            if isinstance(var, expr.Var) and isinstance(value, expr.Value):
+                condition = (var.var, value.value) if var.var in squashed else condition
     if isinstance(condition, expr.Expr):
         for var in expr.iter_vars(condition):
             if var.var in squashed:

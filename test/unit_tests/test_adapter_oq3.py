@@ -1160,16 +1160,18 @@ def test_to_oq3_condition_on_one_bit_register() -> None:
     )
 
 
-def test_to_oq3_expr_condition_on_one_bit_register() -> None:
-    """An expression ``register == 1`` on a one-bit register becomes a condition on its bit."""
+@pytest.mark.parametrize("value, condition", [(1, "b[0]"), (0, "!b[0]")])
+def test_to_oq3_expr_condition_on_one_bit_register(value: int, condition: str) -> None:
+    """An expression ``register == value`` on a one-bit register becomes a condition on its bit."""
     flag = ClassicalRegister(1, "flag")
     qc = QuantumCircuit(QuantumRegister(1, "q"), flag)
     qc.measure(0, flag)
-    with qc.if_test(expr.equal(flag, 1)):
+    with qc.if_test(expr.equal(flag, value)):
         qc.x(0)
 
     assert to_oq3(qc, basis_gates=["x"]) == (
-        "OPENQASM 3.0;\nbit[1] b;\nqubit[1] q;\nb[0] = measure q[0];\nif (b[0]) {\nx q[0];\n}"
+        "OPENQASM 3.0;\nbit[1] b;\nqubit[1] q;\nb[0] = measure q[0];\n"
+        f"if ({condition}) {{\nx q[0];\n}}"
     )
 
 
