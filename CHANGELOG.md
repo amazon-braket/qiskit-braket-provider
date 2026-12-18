@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.30.2 (2026-12-15)
+
+### Bug Fixes and Other Changes
+
+ * rename ruff rules redirected in ruff 0.17.7
+
 ## v0.30.1 (2026-11-30)
 
 ### Bug Fixes and Other Changes
