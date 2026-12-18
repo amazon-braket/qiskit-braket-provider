@@ -74,7 +74,7 @@ def _result_from_circuit_task(
     if outputs := result.outputs:
         creg_sizes = [[name, len(bits)] for name, bits in outputs[0].items()]
         header = {"creg_sizes": creg_sizes, "memory_slots": sum(size for _, size in creg_sizes)}
-        names = [name for name, _ in creg_sizes]
+        names = list(outputs[0])
         memory = [_outputs_to_hex(shot, names) for shot in outputs]
         data = ExperimentResultData(counts=dict(Counter(memory)), memory=memory)
     elif result.task_metadata.shots == 0:
