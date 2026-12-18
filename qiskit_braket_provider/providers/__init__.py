@@ -21,6 +21,8 @@ Provider classes and functions
     BraketQuantumTask
     BraketSampler
     compile_to_oq3
+    filter_topology
+    FidelityType
     to_braket
     to_oq3
     to_qiskit
@@ -40,3 +42,5 @@ from .braket_provider import AWSBraketProvider as AWSBraketProvider
 from .braket_provider import BraketProvider as BraketProvider
 from .braket_quantum_task import BraketQuantumTask as BraketQuantumTask
 from .braket_sampler import BraketSampler as BraketSampler
+from .target import FidelityType as FidelityType
+from .target import filter_topology as filter_topology
