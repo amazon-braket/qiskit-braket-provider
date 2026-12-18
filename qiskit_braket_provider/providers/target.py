@@ -78,8 +78,6 @@ class FidelityType(StrEnum):
         "SIMULTANEOUS_INTERLEAVED_RANDOMIZED_BENCHMARKING"
     )
     READOUT = "READOUT"
-    READOUT_ERROR_0_TO_1 = "READOUT_ERROR_0_TO_1"
-    READOUT_ERROR_1_TO_0 = "READOUT_ERROR_1_TO_0"
 
 
 class _SubstitutedTarget(Target):
@@ -312,7 +310,12 @@ def filter_topology(
     failed_qubits = {
         int(q)
         for q, props in props_1q.items()
-        if not all(_as_fidelity(f) > _limit(min_1q_fidelity, f) for f in props.oneQubitFidelity)
+        if not all(
+            f.fidelity > _limit(min_1q_fidelity, f)
+            for f in props.oneQubitFidelity
+            # Error rates, which the target does not use either
+            if "readout_error" not in f.fidelityType.name.lower()
+        )
     }
     topology = device.topology_graph
     kept = DiGraph()
@@ -336,12 +339,6 @@ def _limit(
     if isinstance(min_fidelity, Mapping):
         return min_fidelity.get(fidelity.fidelityType.name.upper(), _DEFAULT_MIN_FIDELITY)
     return min_fidelity
-
-
-def _as_fidelity(fidelity: Fidelity1Q) -> float:
-    if "READOUT_ERROR" in fidelity.fidelityType.name.upper():
-        return 1 - fidelity.fidelity
-    return fidelity.fidelity
 
 
 def aws_device_to_target(device: AwsDevice, topology: DiGraph | None = None) -> Target:

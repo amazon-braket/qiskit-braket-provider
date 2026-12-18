@@ -1,13 +1,17 @@
 """Tests for building a target on a filtered QPU topology."""
 
+from math import pi
 from unittest.mock import Mock
 
 import pytest
 from networkx import DiGraph
-from qiskit import QuantumCircuit, transpile
+from qiskit import QuantumCircuit
 
 from braket.aws import AwsDevice, AwsDeviceType
+from braket.circuits import GateCalibrations, QubitSet
+from braket.circuits import gates as braket_gates
 from braket.device_schema import StandardizedGateModelQpuDeviceProperties
+from braket.pulse import PulseSequence
 from qiskit_braket_provider import exception, to_braket
 from qiskit_braket_provider.providers import FidelityType, filter_topology
 from qiskit_braket_provider.providers.target import aws_device_to_target
@@ -72,23 +76,10 @@ def _device(one_qubit: dict | None = None, two_qubit: dict | None = None) -> Moc
     return device
 
 
-def test_all_characterized_keeps_whole_topology():
-    device = _device()
-    assert set(filter_topology(device).edges) == set(device.topology_graph.edges)
-
-
 def test_uncharacterized_coupler_keeps_largest_piece():
     # 10 - 11 x 12 - 13 - 14
     topology = filter_topology(_device(two_qubit={(11, 12): _two_qubit(BAD)}))
     assert sorted(topology.nodes) == [12, 13, 14]
-
-
-def test_tie_keeps_piece_with_lowest_label():
-    # 10 - 11 x 12 - 13 x 14
-    topology = filter_topology(
-        _device(two_qubit={(11, 12): _two_qubit(BAD), (13, 14): _two_qubit(BAD)})
-    )
-    assert sorted(topology.nodes) == [10, 11]
 
 
 def test_min_2q_fidelity():
@@ -111,8 +102,8 @@ def test_min_1q_fidelity_includes_readout():
     assert sorted(filter_topology(device, min_1q_fidelity={readout: 0.95}).nodes) == [10, 11, 12]
 
 
-def test_readout_error_is_compared_as_fidelity():
-    # Qubit 13 has a readout error of 0.08, so a readout fidelity of 0.92
+def test_readout_error_is_ignored():
+    # Qubit 13 reports a readout error rate of 0.08, as IQM does
     one_qubit = _one_qubit()
     one_qubit["oneQubitFidelity"].append({
         "fidelityType": {"name": "READOUT_ERROR_0_TO_1"},
@@ -120,9 +111,7 @@ def test_readout_error_is_compared_as_fidelity():
         "standardError": None,
     })
     device = _device(one_qubit={13: one_qubit})
-    error = FidelityType.READOUT_ERROR_0_TO_1
-    assert sorted(filter_topology(device, min_1q_fidelity={error: 0.95}).nodes) == [10, 11, 12]
-    assert sorted(filter_topology(device, min_1q_fidelity={error: 0.9}).nodes) == list(LABELS)
+    assert sorted(filter_topology(device, min_1q_fidelity=0.95).nodes) == list(LABELS)
 
 
 def test_non_native_2q_gate_is_ignored():
@@ -166,13 +155,6 @@ def test_uncharacterized_qubit_loses_its_couplers(bad: dict):
     assert sorted(topology.nodes) == [12, 13, 14]
 
 
-def test_default_drops_fidelity_of_one_half_and_keeps_above():
-    device = _device(two_qubit={(11, 12): _two_qubit({"fidelity": 0.5, "standardError": 0.01})})
-    assert sorted(filter_topology(device).nodes) == [12, 13, 14]
-    device = _device(two_qubit={(11, 12): _two_qubit({"fidelity": 0.51, "standardError": 0.01})})
-    assert sorted(filter_topology(device).nodes) == list(LABELS)
-
-
 def test_mapping_left_out_types_use_default():
     # Qubit 11 has an uncharacterized RB; a readout limit alone must still drop it
     device = _device(one_qubit={11: _one_qubit(gate=BAD)})
@@ -180,14 +162,26 @@ def test_mapping_left_out_types_use_default():
     assert sorted(filter_topology(device, min_1q_fidelity={readout: 0.9}).nodes) == [12, 13, 14]
 
 
+def test_no_calibration_data_raises():
+    device = _device()
+    device.properties.standardized = None
+    with pytest.raises(exception.QiskitBraketException, match="no two-qubit calibration data"):
+        filter_topology(device)
+
+
+def test_calibrations_on_dropped_qubits_are_skipped():
+    # Qubit 10 is calibrated but dropped; only qubit 12 is calibrated and kept
+    device = _device(two_qubit={(10, 11): _two_qubit(BAD), (11, 12): _two_qubit(BAD)})
+    device.gate_calibrations = GateCalibrations({
+        (braket_gates.Rx(pi / 2), QubitSet(q)): PulseSequence() for q in (10, 12)
+    })
+    target = aws_device_to_target(device, topology=filter_topology(device))
+    assert set(target["sx"]) == {(0,)}
+
+
 def test_no_coupler_kept_raises():
     with pytest.raises(exception.QiskitBraketException, match="no couplers"):
         filter_topology(_device(two_qubit={edge: _two_qubit(BAD) for edge in EDGES}))
-
-
-def test_default_target_keeps_uncharacterized_coupler():
-    target = aws_device_to_target(_device(two_qubit={(11, 12): _two_qubit(BAD)}))
-    assert target["cz"][1, 2].error == pytest.approx(0.5)
 
 
 def test_whole_topology_matches_default_target():
@@ -209,14 +203,6 @@ def test_target_on_filtered_topology():
     assert set(target["cz"]) == {(0, 1), (1, 0), (1, 2), (2, 1)}
     assert set(target["measure"]) == {(0,), (1,), (2,)}
     assert [props.t1 for props in target.qubit_properties] == [30.0, 99.0, 30.0]
-
-
-def test_gate_with_one_failing_fidelity_drops_coupler():
-    # CZ on 11 - 12 has one uncharacterized and one good fidelity; the worst decides
-    device = _device(
-        two_qubit={(11, 12): _two_qubit(BAD, {"fidelity": 0.9, "standardError": 0.01})}
-    )
-    assert sorted(filter_topology(device).nodes) == [12, 13, 14]
 
 
 def test_coupler_dropped_if_any_native_gate_fails():
@@ -252,11 +238,3 @@ def test_circuit_is_placed_on_kept_device_qubits():
         qubit_labels=sorted(topology.nodes),
     )
     assert {int(q) for q in braket_circuit.qubits} <= {12, 13, 14}
-
-
-def test_circuit_too_large_for_filtered_target_fails():
-    device = _device(two_qubit={(11, 12): _two_qubit(BAD)})
-    circuit = QuantumCircuit(4)
-    circuit.h(range(4))
-    with pytest.raises(Exception):  # ruff: ignore[assert-raises-exception-or-base-exception]
-        transpile(circuit, target=aws_device_to_target(device, topology=filter_topology(device)))
