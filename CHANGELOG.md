@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.30.3 (2026-12-21)
+
+### Bug Fixes and Other Changes
+
+ * rewrite one-bit register conditions in ConsolidateClbits
+ * type output register names for mypy 2.5
+
 ## v0.30.2 (2026-12-15)
 
 ### Bug Fixes and Other Changes
