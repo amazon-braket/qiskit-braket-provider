@@ -19,6 +19,7 @@ from qiskit.circuit import (
     Qubit,
 )
 from qiskit.circuit import Gate as QiskitGate
+from qiskit.circuit.classical import expr
 from qiskit.circuit.library import (
     C3SXGate,
     CXGate,
@@ -1132,3 +1133,67 @@ def test_to_oq3_after_rename_gates_converts_ionq_angles_once() -> None:
     oq3 = to_oq3(RenameGates()(circuit), basis_gates={"gpi"})
 
     assert Circuit.from_ir(oq3) == Circuit().gpi(0, np.pi / 2)
+
+
+def test_to_oq3_condition_on_one_bit_register() -> None:
+    """A condition on a one-bit register becomes a condition on its bit in b, also when nested."""
+    c = ClassicalRegister(2, "c")
+    flag = ClassicalRegister(1, "flag")
+    qc = QuantumCircuit(QuantumRegister(3, "q"), c, flag)
+    qc.measure([0, 1], c)
+    qc.measure(2, flag)
+    with qc.if_test((qc.clbits[0], 1)), qc.if_test((flag, 1)):
+        qc.x(0)
+
+    assert to_oq3(qc, basis_gates=["x"]) == (
+        "OPENQASM 3.0;\n"
+        "bit[3] b;\n"
+        "qubit[3] q;\n"
+        "b[0] = measure q[0];\n"
+        "b[1] = measure q[1];\n"
+        "b[2] = measure q[2];\n"
+        "if (b[0]) {\n"
+        "if (b[2]) {\n"
+        "x q[0];\n"
+        "}\n"
+        "}"
+    )
+
+
+@pytest.mark.parametrize("value, condition", [(1, "b[0]"), (0, "!b[0]")])
+def test_to_oq3_expr_condition_on_one_bit_register(value: int, condition: str) -> None:
+    """An expression ``register == value`` on a one-bit register becomes a condition on its bit."""
+    flag = ClassicalRegister(1, "flag")
+    qc = QuantumCircuit(QuantumRegister(1, "q"), flag)
+    qc.measure(0, flag)
+    with qc.if_test(expr.equal(flag, value)):
+        qc.x(0)
+
+    assert to_oq3(qc, basis_gates=["x"]) == (
+        "OPENQASM 3.0;\nbit[1] b;\nqubit[1] q;\nb[0] = measure q[0];\n"
+        f"if ({condition}) {{\nx q[0];\n}}"
+    )
+
+
+def test_to_oq3_rejects_other_expr_condition_on_register() -> None:
+    """Any other expression on a register can't be written for Braket."""
+    flag = ClassicalRegister(1, "flag")
+    qc = QuantumCircuit(QuantumRegister(1, "q"), flag)
+    qc.measure(0, flag)
+    with qc.if_test(expr.logic_not(expr.equal(flag, 1))):
+        qc.x(0)
+
+    with pytest.raises(ValueError, match=r"register 'flag'.*register with a single bit"):
+        to_oq3(qc, basis_gates=["x"])
+
+
+def test_compile_to_oq3_rejects_condition_on_wide_register() -> None:
+    """A register used in a condition must hold a single measurement."""
+    circuit = QuantumCircuit(2, 2)
+    circuit.measure([0, 1], [0, 1])
+    # this is checking `ClassicalRegister(2, 'c') == 0`
+    with circuit.if_test((circuit.cregs[0], 0)):
+        circuit.x(0)
+
+    with pytest.raises(ValueError, match=r"register 'c'.*register with a single bit"):
+        compile_to_oq3(circuit)

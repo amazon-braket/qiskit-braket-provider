@@ -10,10 +10,12 @@ from qiskit.circuit import (
     ClassicalRegister,
     ControlledGate,
     Gate,
+    IfElseOp,
     Instruction,
     Measure,
     QuantumCircuit,
 )
+from qiskit.circuit.classical import expr
 from qiskit.converters import circuit_to_dag, dag_to_circuit
 from qiskit.dagcircuit import DAGCircuit
 from qiskit.transpiler.basepasses import TransformationPass
@@ -102,20 +104,30 @@ class ConsolidateClbits(TransformationPass):
     OpenQASM ``output`` declarations) are kept as-is.
 
     The underlying Clbit objects are reused as the new register's members, so
-    nothing on any DAGOpNode has to be rewired: Measure cargs and IfElseOp
-    conditions continue to point at the same bits, which are now also members
-    of ``"b"``. ``qasm3.dumps`` then emits ``bit[N] b;`` plus ``b[i]``
-    references automatically.
+    Measure cargs and single-bit conditions keep pointing at the same bits, which
+    are now also members of ``"b"``. ``qasm3.dumps`` then emits ``bit[N] b;`` plus
+    ``b[i]`` references automatically. A condition on a register that is squashed
+    into ``b`` is rewritten to use that register's bit. A condition may only use a
+    register with a single bit; one on a register with more than one bit raises
+    ``ValueError``.
 
     If ``"b"`` collides with an output variable or quantum register name, the
     fallback is ``"b0"``, ``"b1"``, ... — whichever is first not shadowed.
     """
 
     def run(self, dag: DAGCircuit) -> DAGCircuit:
-        """Consolidate plain classical bits into a single register."""
+        """Consolidate plain classical bits into a single register.
+
+        Raises:
+            ValueError: If a condition uses more than one bit.
+        """
         if not dag.clbits:
             return dag
         output_names = set((dag.metadata or {}).get(_OUTPUT_VARIABLES_KEY, {}))
+        squashed = {creg for creg in dag.cregs.values() if creg.name not in output_names}
+        for node in dag.op_nodes():
+            if getattr(node.op, "blocks", None):
+                dag.substitute_node(node, _condition_on_bits(node.op, squashed))
         # Keep output-variable registers; drop the rest but keep their Clbits.
         kept_bits = set()
         for creg in list(dag.cregs.values()):
@@ -128,6 +140,52 @@ class ConsolidateClbits(TransformationPass):
             taken = output_names | set(dag.qregs)
             dag.add_creg(ClassicalRegister(name=_plain_register_name(taken), bits=plain))
         return dag
+
+
+def _condition_on_bits(op: Instruction, squashed: set[ClassicalRegister]) -> Instruction:
+    """Return a copy of a ``.blocks``-carrying op with conditions on ``squashed`` registers on bits.
+
+    In ``op`` and in every block nested in it, an ``IfElseOp`` condition ``(register, value)``
+    or ``register == value`` on a one-bit squashed register becomes a condition on ``register[0]``.
+
+    Raises:
+        ValueError: If a condition uses more than one bit.
+    """
+    blocks = []
+    for block in op.blocks:
+        new_block = block.copy_empty_like()
+        for instruction in block.data:
+            if getattr(instruction.operation, "blocks", None):
+                operation = _condition_on_bits(instruction.operation, squashed)
+                new_block.append(instruction.replace(operation=operation))
+            else:
+                new_block.append(instruction)
+        blocks.append(new_block)
+    new_op = op.replace_blocks(blocks)
+    condition = new_op.condition if isinstance(new_op, IfElseOp) else None
+    if isinstance(condition, expr.Binary) and condition.op is expr.Binary.Op.EQUAL:
+        for var, value in ((condition.left, condition.right), (condition.right, condition.left)):
+            if isinstance(var, expr.Var) and isinstance(value, expr.Value):
+                condition = (var.var, value.value) if var.var in squashed else condition
+    if isinstance(condition, expr.Expr):
+        for var in expr.iter_vars(condition):
+            if var.var in squashed:
+                raise ValueError(
+                    f"The condition on register '{var.var.name}' can't be written for Braket. "
+                    "A condition may only use a register with a single bit; "
+                    "condition on a single bit instead."
+                )
+    elif isinstance(condition, tuple):
+        register, value = condition
+        if isinstance(register, ClassicalRegister) and register in squashed:
+            if len(register) != 1:
+                raise ValueError(
+                    f"The condition on register '{register.name}' can't be written for Braket. "
+                    "A condition may only use a register with a single bit; "
+                    "condition on a single bit instead."
+                )
+            new_op.condition = (register[0], value)
+    return new_op
 
 
 def _plain_register_name(taken: set) -> str:
