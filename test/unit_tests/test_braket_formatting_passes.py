@@ -539,12 +539,6 @@ def test_rename_gates_recurses_into_deeply_nested_blocks() -> None:
     assert isinstance(ops[1].operation, _QISKIT_TO_BRAKET_SHIM[PhaseGate])
 
 
-def _box_for_loop_body_names(circuit: QuantumCircuit) -> list[str]:
-    box = circuit.data[0].operation
-    loop = box.blocks[0].data[0].operation
-    return [instruction.operation.name for instruction in loop.blocks[0].data]
-
-
 @pytest.mark.parametrize(
     "with_rzz,expected_names",
     [(True, ["prx", "zz"]), (False, ["prx"])],
@@ -561,7 +555,8 @@ def test_rename_gates_renames_box_for_loop_body_using_loop_variable(
             qc.rzz(i, 0, 1)
 
     result = PassManager([RenameGates()]).run(qc)
-    assert _box_for_loop_body_names(result) == expected_names
+    loop = result.data[0].operation.blocks[0].data[0].operation
+    assert [instruction.operation.name for instruction in loop.blocks[0].data] == expected_names
 
 
 def test_rename_gates_preserves_label() -> None:
