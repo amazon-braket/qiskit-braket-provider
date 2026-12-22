@@ -1201,13 +1201,6 @@ def test_compile_to_oq3_rejects_condition_on_wide_register() -> None:
         compile_to_oq3(circuit)
 
 
-_NON_GATE_OP_CASES = pytest.mark.parametrize(
-    ("instruction", "expected_statement"),
-    [(Reset(), "reset q[1];"), (Delay(100), "delay[100dt] q[1];")],
-    ids=["reset", "delay"],
-)
-
-
 def _non_gate_op_circuit(instruction: Instruction) -> QuantumCircuit:
     circuit = QuantumCircuit(2, 2)
     circuit.h(0)
@@ -1217,7 +1210,11 @@ def _non_gate_op_circuit(instruction: Instruction) -> QuantumCircuit:
     return circuit
 
 
-@_NON_GATE_OP_CASES
+@pytest.mark.parametrize(
+    ("instruction", "expected_statement"),
+    [(Reset(), "reset q[1];"), (Delay(100), "delay[100dt] q[1];")],
+    ids=["reset", "delay"],
+)
 def test_to_oq3_basis_with_non_gate_op_keeps_statement(
     instruction: Instruction, expected_statement: str
 ) -> None:
@@ -1230,7 +1227,11 @@ def test_to_oq3_basis_with_non_gate_op_keeps_statement(
     assert expected_statement in oq3
 
 
-@_NON_GATE_OP_CASES
+@pytest.mark.parametrize(
+    ("instruction", "expected_statement"),
+    [(Reset(), "reset q[1];"), (Delay(100), "delay[100dt] q[1];")],
+    ids=["reset", "delay"],
+)
 def test_compile_to_oq3_target_with_non_gate_op_keeps_statement(
     instruction: Instruction, expected_statement: str
 ) -> None:
