@@ -1197,3 +1197,11 @@ def test_compile_to_oq3_rejects_condition_on_wide_register() -> None:
 
     with pytest.raises(ValueError, match=r"register 'c'.*register with a single bit"):
         compile_to_oq3(circuit)
+
+
+def test_compile_to_oq3_reset_on_sims() -> None:
+    """Test that a simulator with the 'reset' operation works."""
+    source = "OPENQASM 3.0;\nqubit[1] q;\nreset q[0];\n"
+    sim = LocalSimulator()
+    result = compile_to_oq3(source, braket_device=sim)
+    assert "reset" in result

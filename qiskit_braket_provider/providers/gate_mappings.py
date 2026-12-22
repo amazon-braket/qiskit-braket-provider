@@ -73,6 +73,7 @@ _BRAKET_TO_QISKIT_NAMES = {
     "gphase": "global_phase",
     "unitary": "unitary",
     "kraus": "kraus",
+    "reset": "reset",
 }
 
 """Reverse of :data:`_BRAKET_TO_QISKIT_NAMES` — maps Qiskit gate names to Braket names."""
@@ -90,6 +91,7 @@ _NON_GATE_TARGET_OPS = frozenset({
     "barrier",
     "box",
     "if_else",
+    "reset",
 })
 
 """Qiskit-side op names for control-flow constructs."""
@@ -233,6 +235,7 @@ _BRAKET_GATE_NAME_TO_QISKIT_GATE: dict[str, QiskitInstruction | None] = {
         Parameter("angle_1"), Parameter("angle_2"), Parameter("feedback_key")
     ),
     "measure_ff": braket_instructions.MeasureFF(Parameter("feedback_key")),
+    "reset": qiskit_gates.Reset(),
 }
 
 _BRAKET_VERBATIM_BOX_NAME = "verbatim"
