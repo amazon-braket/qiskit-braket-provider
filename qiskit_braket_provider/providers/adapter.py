@@ -822,11 +822,16 @@ def to_oq3(
     Braket-compatible gate names and qubit addressing.
 
     Args:
-        circuit: A compiled Qiskit QuantumCircuit ready for serialization.
+        circuit: A compiled Qiskit QuantumCircuit ready for serialization. Its gates
+            must be standard Qiskit gates: do not run ``RenameGates`` on it first,
+            since ``to_oq3`` runs it and the renamed gates fail the basis check.
+            Circuits already renamed to Braket names are not supported.
         basis_gates: Gate names to treat as basis gates during serialization.
-            These should be **Qiskit** gate names (the function handles renaming
-            to Braket names internally). If ``None``, defaults to the full set of
-            Braket-supported gates.
+            These must be **Qiskit** gate names, such as ``"r"`` and ``"rzz"``; the
+            function renames them to Braket names (``prx``, ``zz``) itself. Braket
+            names such as ``"prx"`` are not recognized, so a circuit of standard
+            Qiskit gates raises ``ValueError`` against them. If ``None``, defaults
+            to the full set of Braket-supported gates.
         qubit_labels: Physical qubit indices for the target device. If provided,
             virtual qubits are remapped to physical qubit notation (``$0``, ``$1``, etc.).
             Ignored, with a warning, for ``to_qiskit`` output of a program on physical
@@ -842,9 +847,10 @@ def to_oq3(
         An OpenQASM 3 string compatible with Amazon Braket.
 
     Raises:
-        ValueError: If the circuit contains gates outside ``basis_gates``. Such
-            gates would otherwise be serialized as ``gate`` definitions that
-            Braket cannot run; transpile the circuit to the basis gates first.
+        ValueError: If the circuit contains gates outside ``basis_gates``,
+            including gates already renamed to Braket names. Such gates would
+            otherwise be serialized as ``gate`` definitions that Braket cannot
+            run; transpile the circuit to the basis gates first.
             Also raised if the circuit has no classical register named in
             ``output_registers``, or if an output register's name clashes with an
             OpenQASM gate or keyword, such as ``z``.

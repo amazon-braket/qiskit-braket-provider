@@ -17,6 +17,7 @@ from qiskit.circuit import (
     Measure,
     Parameter,
     Qubit,
+    Reset,
 )
 from qiskit.circuit import Gate as QiskitGate
 from qiskit.circuit.classical import expr
@@ -1197,3 +1198,33 @@ def test_compile_to_oq3_rejects_condition_on_wide_register() -> None:
 
     with pytest.raises(ValueError, match=r"register 'c'.*register with a single bit"):
         compile_to_oq3(circuit)
+
+
+def _reset_basis_circuit() -> QuantumCircuit:
+    circuit = QuantumCircuit(2, 2)
+    circuit.h(0)
+    circuit.reset(1)
+    circuit.cx(0, 1)
+    circuit.measure([0, 1], [0, 1])
+    return circuit
+
+
+def test_to_oq3_basis_with_reset_keeps_reset_statement() -> None:
+    """``reset`` in basis_gates is filtered from the exporter basis, like measure."""
+    circuit = _reset_basis_circuit()
+
+    oq3 = to_oq3(circuit, basis_gates=["h", "cx", "reset"])
+
+    assert oq3 == to_oq3(circuit, basis_gates=["h", "cx"])
+    assert "reset q[1];" in oq3
+
+
+def test_compile_to_oq3_target_with_reset_keeps_reset_statement() -> None:
+    """A target that lists reset compiles and keeps the reset statement."""
+    target = Target(num_qubits=2)
+    for instruction in (HGate(), CXGate(), Measure(), Reset()):
+        target.add_instruction(instruction)
+
+    oq3 = compile_to_oq3(_reset_basis_circuit(), target=target)
+
+    assert "reset q[1];" in oq3
