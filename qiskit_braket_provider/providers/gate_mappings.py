@@ -91,7 +91,6 @@ _NON_GATE_TARGET_OPS = frozenset({
     "box",
     "if_else",
     "reset",
-    "delay",
 })
 
 """Qiskit-side op names for control-flow constructs."""
