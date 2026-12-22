@@ -12,6 +12,7 @@ from qiskit.circuit import (
     BoxOp,
     ClassicalRegister,
     Clbit,
+    Delay,
     IfElseOp,
     Instruction,
     Measure,
@@ -1200,43 +1201,44 @@ def test_compile_to_oq3_rejects_condition_on_wide_register() -> None:
         compile_to_oq3(circuit)
 
 
-def _reset_basis_circuit() -> QuantumCircuit:
+_NON_GATE_OP_CASES = pytest.mark.parametrize(
+    ("instruction", "expected_statement"),
+    [(Reset(), "reset q[1];"), (Delay(100), "delay[100dt] q[1];")],
+    ids=["reset", "delay"],
+)
+
+
+def _non_gate_op_circuit(instruction: Instruction) -> QuantumCircuit:
     circuit = QuantumCircuit(2, 2)
     circuit.h(0)
-    circuit.reset(1)
+    circuit.append(instruction, [1])
     circuit.cx(0, 1)
     circuit.measure([0, 1], [0, 1])
     return circuit
 
 
-def test_to_oq3_basis_with_reset_keeps_reset_statement() -> None:
-    """``reset`` in basis_gates is filtered from the exporter basis, like measure."""
-    circuit = _reset_basis_circuit()
+@_NON_GATE_OP_CASES
+def test_to_oq3_basis_with_non_gate_op_keeps_statement(
+    instruction: Instruction, expected_statement: str
+) -> None:
+    """A non-gate op in basis_gates is filtered from the exporter basis, like measure."""
+    circuit = _non_gate_op_circuit(instruction)
 
-    oq3 = to_oq3(circuit, basis_gates=["h", "cx", "reset"])
+    oq3 = to_oq3(circuit, basis_gates=["h", "cx", instruction.name])
 
     assert oq3 == to_oq3(circuit, basis_gates=["h", "cx"])
-    assert "reset q[1];" in oq3
+    assert expected_statement in oq3
 
 
-def test_compile_to_oq3_target_with_reset_keeps_reset_statement() -> None:
-    """A target that lists reset compiles and keeps the reset statement."""
+@_NON_GATE_OP_CASES
+def test_compile_to_oq3_target_with_non_gate_op_keeps_statement(
+    instruction: Instruction, expected_statement: str
+) -> None:
+    """A target that lists a non-gate op compiles and keeps its statement."""
     target = Target(num_qubits=2)
-    for instruction in (HGate(), CXGate(), Measure(), Reset()):
-        target.add_instruction(instruction)
+    for target_instruction in (HGate(), CXGate(), Measure(), instruction):
+        target.add_instruction(target_instruction)
 
-    oq3 = compile_to_oq3(_reset_basis_circuit(), target=target)
+    oq3 = compile_to_oq3(_non_gate_op_circuit(instruction), target=target)
 
-    assert "reset q[1];" in oq3
-
-
-def test_to_oq3_basis_with_delay_keeps_delay_statement() -> None:
-    """``delay`` in basis_gates is filtered from the exporter basis, like measure."""
-    circuit = QuantumCircuit(1)
-    circuit.h(0)
-    circuit.delay(100, 0)
-
-    oq3 = to_oq3(circuit, basis_gates=["h", "delay"])
-
-    assert oq3 == to_oq3(circuit, basis_gates=["h"])
-    assert "delay[100dt] q[0];" in oq3
+    assert expected_statement in oq3
