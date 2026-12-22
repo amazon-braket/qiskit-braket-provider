@@ -320,8 +320,8 @@ def _rename_gates_in_circuit(circuit: QuantumCircuit) -> QuantumCircuit:
         if (braket_op := _braket_op(op)) is not None:
             new_circuit.append(braket_op, inst.qubits, inst.clbits)
         elif getattr(op, "blocks", None):
-            # copy=False: append deep-copies ops with Parameter params (a for loop's loop
-            # variable), and copying a circuit turns the shims back into standard gates.
+            # By default, append copies a for loop that has a loop variable, and the copy
+            # turns the renamed gates back into standard Qiskit gates. copy=False prevents it.
             new_circuit.append(_rename_gates_in_block_op(op), inst.qubits, inst.clbits, copy=False)
         else:
             new_circuit.append(op, inst.qubits, inst.clbits)
