@@ -1038,11 +1038,12 @@ def test_compile_to_oq3_on_local_simulator_target_matches_to_braket() -> None:
     ],
     ids=["circuit_phase", "gate", "both", "parameter"],
 )
+@pytest.mark.parametrize("rename_gates", [True, False], ids=["renamed", "qiskit_names"])
 def test_to_oq3_writes_global_phase(
-    circuit_factory: Callable[[], QuantumCircuit], expected: str
+    circuit_factory: Callable[[], QuantumCircuit], expected: str, rename_gates: bool
 ) -> None:
     """Either form of global phase is written as one gphase before the gates."""
-    oq3 = to_oq3(circuit_factory(), basis_gates=["rz", "global_phase"])
+    oq3 = to_oq3(circuit_factory(), basis_gates=["rz", "global_phase"], rename_gates=rename_gates)
 
     lines = oq3.splitlines()
     assert [line for line in lines if "gphase" in line] == [expected]
@@ -1105,12 +1106,18 @@ def test_compile_to_oq3_on_local_simulator_keeps_global_phase(sim: LocalSimulato
     ids=["gpi", "gpi2", "ms", "zz"],
 )
 @pytest.mark.parametrize("verbatim", [False, True], ids=["plain", "verbatim"])
-def test_to_oq3_ionq_gates_in_radians(gate: QiskitGate, verbatim: bool) -> None:
+@pytest.mark.parametrize("rename_gates", [True, False], ids=["renamed", "qiskit_names"])
+def test_to_oq3_ionq_gates_in_radians(gate: QiskitGate, verbatim: bool, rename_gates: bool) -> None:
     """qiskit-ionq gates take angles in turns, and Braket's IonQ gates take radians."""
     circuit = QuantumCircuit(gate.num_qubits)
     circuit.append(gate, circuit.qubits)
 
-    oq3 = to_oq3(circuit, basis_gates={gate.name}, should_wrap_verbatim=verbatim)
+    oq3 = to_oq3(
+        circuit,
+        basis_gates={gate.name},
+        should_wrap_verbatim=verbatim,
+        rename_gates=rename_gates,
+    )
 
     assert np.allclose(
         Operator(circuit).reverse_qargs().to_matrix(), Circuit.from_ir(oq3).to_unitary()
@@ -1280,53 +1287,17 @@ def test_to_oq3_rename_gates_false_in_control_flow_block() -> None:
     assert sorted(block) == ["ch q[0], q[1];", "cx q[0], q[1];", "gphase(0.5);", "u1(0.1) q[0];"]
 
 
-def test_to_oq3_rename_gates_false_requires_basis_gates() -> None:
-    """The default basis gates are Braket's, so they can't be used without renaming."""
-    circuit = QuantumCircuit(2)
-    circuit.cx(0, 1)
-
-    with pytest.raises(TypeError, match="basis_gates is required"):
-        to_oq3(circuit, rename_gates=False)
-
-
-def test_rename_gates_pass_rename_false_keeps_gates() -> None:
-    """RenameGates(rename=False) leaves Qiskit gates as they are, in blocks too."""
-    circuit = QuantumCircuit(2, 1)
-    circuit.cx(0, 1)
-    circuit.append(U1Gate(0.1), [0])
-    with circuit.if_test((circuit.clbits[0], 1)):
-        circuit.cx(0, 1)
-
-    renamed = RenameGates(rename=False)(circuit)
-
-    assert [inst.operation.name for inst in renamed.data] == ["cx", "u1", "if_else"]
-    assert renamed.data[2].operation.blocks[0].data[0].operation.name == "cx"
-
-
-def test_to_oq3_rename_gates_false_converts_ionq_angles() -> None:
-    """qiskit-ionq angles are still converted to radians without renaming."""
-    circuit = QuantumCircuit(1)
-    circuit.append(ionq_gates.GPIGate(0.25), [0])
-
-    oq3 = to_oq3(circuit, basis_gates={"gpi"}, rename_gates=False)
-
-    assert Circuit.from_ir(oq3) == Circuit().gpi(0, np.pi / 2)
-
-
-def test_to_oq3_rename_gates_false_writes_global_phase() -> None:
-    """The global phase is written as gphase without renaming."""
-    circuit = QuantumCircuit(1, global_phase=0.2)
-    circuit.x(0)
-
-    oq3 = to_oq3(circuit, basis_gates=["x", "global_phase"], rename_gates=False)
-
-    assert "gphase(0.2);" in oq3.splitlines()
-
-
-def test_to_oq3_rename_gates_false_rejects_u1_without_u1_basis() -> None:
-    """Without renaming, u1 is not written as U, so it must be a basis gate itself."""
+@pytest.mark.parametrize(
+    ("basis_gates", "error", "match"),
+    [(None, TypeError, "basis_gates is required"), (["u"], ValueError, r"\['u1'\]")],
+    ids=["no_basis_gates", "u1_not_in_basis"],
+)
+def test_to_oq3_rename_gates_false_rejects(
+    basis_gates: list[str] | None, error: type[Exception], match: str
+) -> None:
+    """Without renaming, basis_gates is required and u1 is not allowed as u."""
     circuit = QuantumCircuit(1)
     circuit.append(U1Gate(0.1), [0])
 
-    with pytest.raises(ValueError, match=r"\['u1'\]"):
-        to_oq3(circuit, basis_gates=["u"], rename_gates=False)
+    with pytest.raises(error, match=match):
+        to_oq3(circuit, basis_gates=basis_gates, rename_gates=False)
