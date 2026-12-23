@@ -848,8 +848,8 @@ def to_oq3(
             basis gate. Set it to ``False`` for a device whose supported operations use
             Qiskit's gate names, such as ``cx``; gates then keep their Qiskit names,
             ``basis_gates`` is required, and u1, u2 and u3 are only allowed when they
-            are in ``basis_gates``. qiskit-ionq angles are still written in radians and
-            a global phase as ``gphase``. Default: ``True``.
+            are in ``basis_gates``. A global phase is written as ``gphase`` either
+            way. Default: ``True``.
 
     Returns:
         An OpenQASM 3 string compatible with Amazon Braket.

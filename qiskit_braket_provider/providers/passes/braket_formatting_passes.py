@@ -253,9 +253,8 @@ class RenameGates(TransformationPass):
     expects. The output is only meant for Braket OpenQASM serialization.
 
     Args:
-        rename: If ``False``, gates keep their Qiskit names; qiskit-ionq angles are
-            still converted, and a global phase gate is still written as ``gphase``.
-            Default: ``True``.
+        rename: If ``False``, gates keep their Qiskit names, and a global phase gate
+            is still written as ``gphase``. Default: ``True``.
     """
 
     def __init__(self, rename: bool = True):
