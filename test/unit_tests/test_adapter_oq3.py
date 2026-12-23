@@ -1228,3 +1228,13 @@ def test_compile_to_oq3_target_with_reset_keeps_reset_statement() -> None:
     oq3 = compile_to_oq3(_reset_basis_circuit(), target=target)
 
     assert "reset q[1];" in oq3
+
+
+def test_compile_to_oq3_reset_on_sims() -> None:
+    """Test that a simulator with the 'reset' operation works."""
+    source = "OPENQASM 3.0;\nqubit[1] q;\nreset q[0];\n"
+    sim = LocalSimulator()
+    if "reset" not in sim.properties.action["braket.ir.openqasm.program"].supportedOperations:
+        pytest.skip("Simulator does not publish reset in supportedOperations.")
+    result = compile_to_oq3(source, braket_device=sim)
+    assert "reset" in result
