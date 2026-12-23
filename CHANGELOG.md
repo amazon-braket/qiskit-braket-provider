@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.30.4 (2026-12-23)
+
+### Bug Fixes and Other Changes
+
+ * to oq3 reset basis
+
 ## v0.30.3 (2026-12-21)
 
 ### Bug Fixes and Other Changes
