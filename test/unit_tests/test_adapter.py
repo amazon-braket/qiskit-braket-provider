@@ -494,6 +494,7 @@ class TestAdapter(TestCase):
         braket_to_qiskit_gate_names = {
             **qiskit_to_braket_gate_names,
             "measure": "measure",
+            "reset": "reset",
         }
 
         self.assertEqual(

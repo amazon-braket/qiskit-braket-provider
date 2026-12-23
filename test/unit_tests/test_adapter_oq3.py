@@ -1241,3 +1241,13 @@ def test_to_oq3_verbatim_for_loop_using_loop_variable_has_no_gate_definitions() 
     assert "gate " not in oq3
     assert "prx(i, 0.0) q[0];" in oq3
     assert "zz(i) q[0], q[1];" in oq3
+
+
+def test_compile_to_oq3_reset_on_sims() -> None:
+    """Test that a simulator with the 'reset' operation works."""
+    source = "OPENQASM 3.0;\nqubit[1] q;\nreset q[0];\n"
+    sim = LocalSimulator()
+    if "reset" not in sim.properties.action["braket.ir.openqasm.program"].supportedOperations:
+        pytest.skip("Simulator does not publish reset in supportedOperations.")
+    result = compile_to_oq3(source, braket_device=sim)
+    assert "reset" in result
