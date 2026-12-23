@@ -213,9 +213,13 @@ class TestBraketPrimitiveTask(TestCase):
         )
 
         self.assertEqual(task.result(), translated_result)
+        # Subsequent calls return the cached PrimitiveResult without re-invoking tasks/translator
+        self.assertIs(task.result(), translated_result)
 
         self.assertEqual(task.job_id(), "task-1;task-2")
         self.assertEqual(task.tasks, (mock_task_1, mock_task_2))
+        mock_task_1.result.assert_called_once()
+        mock_task_2.result.assert_called_once()
         result_translator.assert_called_once()
         merged_result = result_translator.call_args.args[0]
         self.assertIsInstance(merged_result, ProgramSetQuantumTaskResult)

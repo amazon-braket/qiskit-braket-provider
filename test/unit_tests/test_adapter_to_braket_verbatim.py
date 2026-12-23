@@ -337,6 +337,17 @@ def test_to_braket_with_custom_verbatim_box_name(h_cx_circuit: QuantumCircuit):
     assert h_idx < cnot_idx
 
 
+def test_non_box_non_barrier_with_verbatim_box_name_label():
+    """A regular gate labeled with verbatim_box_name should compile normally without error."""
+    qc = QuantumCircuit(1)
+    qc.append(HGate(label="verbatim"), [0])
+
+    bc = to_braket(qc, verbatim=False, verbatim_box_name="verbatim")
+    info = _gate_info(bc)
+
+    assert [name for name, _ in info] == ["H"]
+
+
 def test_to_braket_backward_compatibility():
     qc = _make_box_circuit(NUM_QUBITS, [("h", [0]), ("cx", [0, 1])])
     bc = to_braket(qc, verbatim=False)
