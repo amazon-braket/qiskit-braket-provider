@@ -7,9 +7,11 @@ Qiskit Target objects, including gate sets, connectivity, and parameter restrict
 import warnings
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
+from enum import StrEnum
 from math import inf, pi
 from typing import Self, TypeAlias
 
+from networkx import DiGraph, weakly_connected_components
 from qiskit import QuantumCircuit
 from qiskit.circuit import (
     Barrier,
@@ -37,6 +39,10 @@ from braket.device_schema.ionq import IonqDeviceCapabilities
 from braket.device_schema.rigetti import RigettiDeviceCapabilities, RigettiDeviceCapabilitiesV2
 from braket.device_schema.simulators import GateModelSimulatorDeviceCapabilities
 from braket.device_schema.standardized_gate_model_qpu_device_properties_v1 import (
+    Fidelity1Q,
+    GateFidelity2Q,
+)
+from braket.device_schema.standardized_gate_model_qpu_device_properties_v1 import (
     StandardizedGateModelQpuDeviceProperties as StandardizedPropertiesV1,
 )
 from braket.device_schema.standardized_gate_model_qpu_device_properties_v2 import (
@@ -55,9 +61,23 @@ from qiskit_braket_provider.providers.gate_mappings import (
     _TRANSPILER_GATE_SUBSTITUTES,
 )
 
+_DEFAULT_MIN_FIDELITY = 0.5
+
 _ParamKey: TypeAlias = tuple[float | str, ...]
 _QubitSet: TypeAlias = set[tuple[int, ...]]
 _ParameterRestrictions: TypeAlias = dict[str, dict[_ParamKey, _QubitSet]]
+
+
+class FidelityType(StrEnum):
+    """Fidelity measurement types reported in the calibration data of Braket QPUs."""
+
+    RANDOMIZED_BENCHMARKING = "RANDOMIZED_BENCHMARKING"
+    SIMULTANEOUS_RANDOMIZED_BENCHMARKING = "SIMULTANEOUS_RANDOMIZED_BENCHMARKING"
+    INTERLEAVED_RANDOMIZED_BENCHMARKING = "INTERLEAVED_RANDOMIZED_BENCHMARKING"
+    SIMULTANEOUS_INTERLEAVED_RANDOMIZED_BENCHMARKING = (
+        "SIMULTANEOUS_INTERLEAVED_RANDOMIZED_BENCHMARKING"
+    )
+    READOUT = "READOUT"
 
 
 class _SubstitutedTarget(Target):
@@ -243,18 +263,100 @@ def local_simulator_to_target(simulator: LocalSimulator) -> Target:
     )
 
 
-def aws_device_to_target(device: AwsDevice) -> Target:
+def filter_topology(
+    device: AwsDevice,
+    min_1q_fidelity: float | Mapping[FidelityType, float] = _DEFAULT_MIN_FIDELITY,
+    min_2q_fidelity: float | Mapping[FidelityType, float] = _DEFAULT_MIN_FIDELITY,
+) -> DiGraph:
+    """Returns the largest connected part of a QPU's topology that passes fidelity limits.
+
+    Example::
+
+        topology = filter_topology(
+            device,
+            min_1q_fidelity={FidelityType.READOUT: 0.95},
+            min_2q_fidelity=0.99,
+        )
+        target = aws_device_to_target(device, topology=topology)
+        circuit = to_braket(circuit, target=target, qubit_labels=sorted(topology.nodes))
+
+    Args:
+        device (AwsDevice): Amazon Braket ``AwsDevice`` for a QPU
+        min_1q_fidelity (float | Mapping[FidelityType, float]): Every fidelity in a qubit's
+            ``oneQubitFidelity``, including readout, must be above this. A float applies to
+            every type; a mapping to its types, with ``0.5`` for the others. Default:
+            ``0.5``, which drops hardware reported as 0.5 because it was not characterized.
+        min_2q_fidelity (float | Mapping[FidelityType, float]): Every native gate fidelity in
+            a coupler's ``twoQubitGateFidelity`` must be above this, in the same form.
+            Default: ``0.5``.
+
+    Returns:
+        DiGraph: Subgraph of ``device.topology_graph`` with the kept couplers
+
+    Raises:
+        QiskitBraketException: If the device has no calibration data, or no coupler is kept.
+    """
+    standardized = device.properties.standardized
+    if not isinstance(standardized, (StandardizedPropertiesV1, StandardizedPropertiesV2)):
+        raise QiskitBraketException(f"Device {device.name} has no two-qubit calibration data.")
+    props_1q = standardized.oneQubitProperties
+    props_2q = standardized.twoQubitProperties
+    native_gates = {gate.lower() for gate in device.properties.paradigm.nativeGateSet}
+
+    def coupler_is_ok(fidelities: list[GateFidelity2Q]) -> bool:
+        native = [f for f in fidelities if f.gateName.lower() in native_gates]
+        return bool(native) and all(f.fidelity > _limit(min_2q_fidelity, f) for f in native)
+
+    failed_qubits = {
+        int(q)
+        for q, props in props_1q.items()
+        if not all(
+            f.fidelity > _limit(min_1q_fidelity, f)
+            for f in props.oneQubitFidelity
+            # Error rates, which the target does not use either
+            if "readout_error" not in f.fidelityType.name.lower()
+        )
+    }
+    topology = device.topology_graph
+    kept = DiGraph()
+    for key, props in props_2q.items():
+        u, v = (int(q) for q in key.split("-"))
+        if (
+            u not in failed_qubits
+            and v not in failed_qubits
+            and topology.has_edge(u, v)
+            and coupler_is_ok(props.twoQubitGateFidelity)
+        ):
+            kept.add_edges_from(((u, v), (v, u)))
+    if not kept:
+        raise QiskitBraketException(f"Device {device.name} has no couplers that pass the filter.")
+    return kept.subgraph(max(weakly_connected_components(kept), key=len)).copy()
+
+
+def _limit(
+    min_fidelity: float | Mapping[FidelityType, float], fidelity: Fidelity1Q | GateFidelity2Q
+) -> float:
+    if isinstance(min_fidelity, Mapping):
+        return min_fidelity.get(fidelity.fidelityType.name.upper(), _DEFAULT_MIN_FIDELITY)
+    return min_fidelity
+
+
+def aws_device_to_target(device: AwsDevice, topology: DiGraph | None = None) -> Target:
     """Converts properties of Braket AwsDevice into a Qiskit Target object.
 
     Args:
         device (AwsDevice): Amazon Braket ``AwsDevice``
+        topology (DiGraph | None): Only applies to QPUs. A subgraph of
+            ``device.topology_graph``, for example from :func:`filter_topology`, to build the
+            target on. Qubit ``i`` of the target is the ``i``-th smallest qubit label in
+            ``topology``. Default: ``None``, which uses the whole device.
 
     Returns:
         Target: Target for Qiskit backend
     """
     match device.type:
         case AwsDeviceType.QPU:
-            return _qpu_target(device, f"Target for Amazon Braket QPU: {device.name}")
+            return _qpu_target(device, f"Target for Amazon Braket QPU: {device.name}", topology)
         case AwsDeviceType.SIMULATOR:
             return _simulator_target(device, f"Target for Amazon Braket simulator: {device.name}")
     raise QiskitBraketException(
@@ -294,10 +396,11 @@ def _add_if_else(target: Target, action: OpenQASMDeviceActionProperties) -> None
         target.add_instruction(IfElseOp, name="if_else")
 
 
-def _qpu_target(device: AwsDevice, description: str) -> Target:
+def _qpu_target(device: AwsDevice, description: str, topology: DiGraph | None = None) -> Target:
     properties: DeviceCapabilities = device.properties
-    topology = device.topology_graph
     standardized = properties.standardized
+    device_topology = device.topology_graph
+    topology = device_topology if topology is None else topology
     indices = {q: i for i, q in enumerate(sorted(topology.nodes))}
 
     qubit_properties = []
@@ -310,12 +413,13 @@ def _qpu_target(device: AwsDevice, description: str) -> Target:
         props_1q = standardized.oneQubitProperties
         for q in sorted(int(q) for q in props_1q):
             if q not in indices:
-                warnings.warn(
-                    f"Qubit {q} found in device properties but not in topology. "
-                    f"Skipping qubit {q} and its associated properties.",
-                    UserWarning,
-                    stacklevel=2,
-                )
+                if q not in device_topology:
+                    warnings.warn(
+                        f"Qubit {q} found in device properties but not in topology. "
+                        f"Skipping qubit {q} and its associated properties.",
+                        UserWarning,
+                        stacklevel=2,
+                    )
                 continue
             props = props_1q[str(q)]
             key = (indices[q],)
@@ -345,6 +449,7 @@ def _qpu_target(device: AwsDevice, description: str) -> Target:
                 {edge for u, v in topology.edges for edge in ((u, v), (v, u))},
                 indices,
                 default_instruction_props,
+                device_topology,
             )
         )
 
@@ -397,12 +502,17 @@ def _build_instruction_props_2q(
     topology_edges: set[tuple[int, int]],
     indices: Mapping[int, int],
     default_properties: InstructionProperties,
+    device_topology: DiGraph,
 ) -> dict[str, dict[tuple[int, ...], InstructionProperties]]:
     instruction_props_2q: dict[str, dict[tuple[int, ...], InstructionProperties]] = defaultdict(
         dict
     )
     for k, props in standardized.twoQubitProperties.items():
         qubits = [int(q) for q in k.split("-")]
+        if tuple(qubits) not in topology_edges and (
+            device_topology.has_edge(*qubits) or device_topology.has_edge(*reversed(qubits))
+        ):
+            continue
         # Check if all qubits in the edge exist in topology
         if not all(q in indices for q in qubits):
             missing_qubits = [q for q in qubits if q not in indices]
@@ -448,6 +558,8 @@ def _get_parameter_restrictions(
     cal = device.gate_calibrations
     parameter_restrictions: _ParameterRestrictions = defaultdict(lambda: defaultdict(set))
     for gate, target in cal.pulse_sequences if cal else {}:
+        if not all(q in qubit_indices for q in target):
+            continue
         gate_name = gate.name.lower()
         qubits = tuple(qubit_indices[q] for q in target)
         if isinstance(gate, Parameterizable):
