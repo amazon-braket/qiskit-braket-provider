@@ -1228,3 +1228,105 @@ def test_compile_to_oq3_target_with_reset_keeps_reset_statement() -> None:
     oq3 = compile_to_oq3(_reset_basis_circuit(), target=target)
 
     assert "reset q[1];" in oq3
+
+
+@pytest.mark.parametrize("verbatim", [False, True])
+def test_to_oq3_rename_gates_false_keeps_qiskit_names(verbatim: bool) -> None:
+    """Without renaming, gates keep their Qiskit names and arguments, in a verbatim box too."""
+    circuit = QuantumCircuit(3)
+    circuit.cx(0, 1)
+    circuit.p(0.1, 0)
+    circuit.sdg(1)
+    circuit.cp(0.2, 0, 1)
+    circuit.ch(0, 2)
+    circuit.ccx(0, 1, 2)
+    circuit.append(U3Gate(0.1, 0.2, 0.3), [0])
+    gates = [
+        "cx q[0], q[1];",
+        "p(0.1) q[0];",
+        "sdg q[1];",
+        "cp(0.2) q[0], q[1];",
+        "ch q[0], q[2];",
+        "ccx q[0], q[1], q[2];",
+        "u3(0.1, 0.2, 0.3) q[0];",
+    ]
+    body = ["#pragma braket verbatim", "box {", *gates, "}"] if verbatim else gates
+
+    oq3 = to_oq3(
+        circuit,
+        basis_gates=["cx", "p", "sdg", "cp", "ch", "ccx", "u3"],
+        should_wrap_verbatim=verbatim,
+        rename_gates=False,
+    )
+
+    assert oq3.splitlines() == ["OPENQASM 3.0;", "qubit[3] q;", *body]
+
+
+def test_to_oq3_rename_gates_false_in_control_flow_block() -> None:
+    """Gates in a control-flow block keep their Qiskit names, and the phase is gphase."""
+    circuit = QuantumCircuit(2, 1)
+    circuit.measure(0, 0)
+    with circuit.if_test((circuit.clbits[0], 1)):
+        circuit.cx(0, 1)
+        circuit.ch(0, 1)
+        circuit.append(GlobalPhaseGate(0.5), [])
+        circuit.append(U1Gate(0.1), [0])
+
+    oq3 = to_oq3(circuit, basis_gates=["cx", "ch", "u1", "global_phase"], rename_gates=False)
+
+    lines = oq3.splitlines()
+    block = lines[lines.index("if (b[0]) {") + 1 : -1]
+    assert lines[-1] == "}"
+    assert sorted(block) == ["ch q[0], q[1];", "cx q[0], q[1];", "gphase(0.5);", "u1(0.1) q[0];"]
+
+
+def test_to_oq3_rename_gates_false_requires_basis_gates() -> None:
+    """The default basis gates are Braket's, so they can't be used without renaming."""
+    circuit = QuantumCircuit(2)
+    circuit.cx(0, 1)
+
+    with pytest.raises(TypeError, match="basis_gates is required"):
+        to_oq3(circuit, rename_gates=False)
+
+
+def test_rename_gates_pass_rename_false_keeps_gates() -> None:
+    """RenameGates(rename=False) leaves Qiskit gates as they are, in blocks too."""
+    circuit = QuantumCircuit(2, 1)
+    circuit.cx(0, 1)
+    circuit.append(U1Gate(0.1), [0])
+    with circuit.if_test((circuit.clbits[0], 1)):
+        circuit.cx(0, 1)
+
+    renamed = RenameGates(rename=False)(circuit)
+
+    assert [inst.operation.name for inst in renamed.data] == ["cx", "u1", "if_else"]
+    assert renamed.data[2].operation.blocks[0].data[0].operation.name == "cx"
+
+
+def test_to_oq3_rename_gates_false_converts_ionq_angles() -> None:
+    """qiskit-ionq angles are still converted to radians without renaming."""
+    circuit = QuantumCircuit(1)
+    circuit.append(ionq_gates.GPIGate(0.25), [0])
+
+    oq3 = to_oq3(circuit, basis_gates={"gpi"}, rename_gates=False)
+
+    assert Circuit.from_ir(oq3) == Circuit().gpi(0, np.pi / 2)
+
+
+def test_to_oq3_rename_gates_false_writes_global_phase() -> None:
+    """The global phase is written as gphase without renaming."""
+    circuit = QuantumCircuit(1, global_phase=0.2)
+    circuit.x(0)
+
+    oq3 = to_oq3(circuit, basis_gates=["x", "global_phase"], rename_gates=False)
+
+    assert "gphase(0.2);" in oq3.splitlines()
+
+
+def test_to_oq3_rename_gates_false_rejects_u1_without_u1_basis() -> None:
+    """Without renaming, u1 is not written as U, so it must be a basis gate itself."""
+    circuit = QuantumCircuit(1)
+    circuit.append(U1Gate(0.1), [0])
+
+    with pytest.raises(ValueError, match=r"\['u1'\]"):
+        to_oq3(circuit, basis_gates=["u"], rename_gates=False)

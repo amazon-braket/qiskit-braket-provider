@@ -34,6 +34,7 @@ from qiskit_braket_provider.providers.gate_mappings import (
     _PRAGMA_PLACEHOLDER,
     _QISKIT_TO_BRAKET_SHIM,
     _SHIM_CLASSES,
+    BraketGPhaseGate,
     BraketUGate,
 )
 
@@ -250,30 +251,43 @@ class RenameGates(TransformationPass):
 
     qiskit-ionq gates become opaque gates with their angles in radians, as Braket
     expects. The output is only meant for Braket OpenQASM serialization.
+
+    Args:
+        rename: If ``False``, gates keep their Qiskit names; qiskit-ionq angles are
+            still converted, and a global phase gate is still written as ``gphase``.
+            Default: ``True``.
     """
+
+    def __init__(self, rename: bool = True):
+        super().__init__()
+        self._rename = rename
 
     def run(self, dag: DAGCircuit) -> DAGCircuit:
         """Substitute renameable Qiskit gates with their shims and convert IonQ angles."""
         for node in dag.op_nodes():
-            if (braket_op := _braket_op(node.op)) is not None:
+            if (braket_op := _braket_op(node.op, self._rename)) is not None:
                 dag.substitute_node(node, braket_op)
             elif getattr(node.op, "blocks", None):
-                dag.substitute_node(node, _rename_gates_in_block_op(node.op))
+                dag.substitute_node(node, _rename_gates_in_block_op(node.op, self._rename))
         return dag
 
 
-def _braket_op(op: Instruction) -> Instruction | None:
+def _braket_op(op: Instruction, rename: bool = True) -> Instruction | None:
     """Return ``op`` as Braket's OpenQASM expects it, or ``None`` if it needs no change.
 
-    qiskit-ionq gates take angles in turns, while Braket's IonQ gates take radians. u1, u2
-    and u3 become Braket's ``U``, as ``to_braket`` converts them.
+    qiskit-ionq gates take angles in turns, while Braket's IonQ gates take radians. With
+    ``rename``, u1, u2 and u3 become Braket's ``U``, as ``to_braket`` converts them, and
+    other gates take their Braket names. A global phase gate is written as ``gphase``
+    either way, since ``gphase`` is OpenQASM 3's own name for it.
     """
-    if op.name in _U_GATE_PARAMS:
-        return BraketUGate(*_U_GATE_PARAMS[op.name](*op.params), label=op.label)
     if isinstance(op, _IONQ_GATES):
         params = [2 * pi * param for param in op.params]
         return Gate(op.name, op.num_qubits, params, label=op.label)
     shim_cls = _shim_class_for(op)
+    if not rename:
+        return _construct_shim(op, shim_cls) if shim_cls is BraketGPhaseGate else None
+    if op.name in _U_GATE_PARAMS:
+        return BraketUGate(*_U_GATE_PARAMS[op.name](*op.params), label=op.label)
     return _construct_shim(op, shim_cls) if shim_cls is not None else None
 
 
@@ -306,7 +320,7 @@ def _construct_shim(op: Instruction, shim_cls: type) -> Instruction:
     return shim_cls(*op.params)
 
 
-def _rename_gates_in_circuit(circuit: QuantumCircuit) -> QuantumCircuit:
+def _rename_gates_in_circuit(circuit: QuantumCircuit, rename: bool = True) -> QuantumCircuit:
     """Return a new circuit with each renameable Qiskit gate replaced by its shim.
 
     Recurses into ``.blocks``-carrying ops (``IfElseOp`` / ``BoxOp`` / ...)
@@ -317,18 +331,18 @@ def _rename_gates_in_circuit(circuit: QuantumCircuit) -> QuantumCircuit:
     new_circuit = circuit.copy_empty_like()
     for inst in circuit.data:
         op = inst.operation
-        if (braket_op := _braket_op(op)) is not None:
+        if (braket_op := _braket_op(op, rename)) is not None:
             new_circuit.append(braket_op, inst.qubits, inst.clbits)
         elif getattr(op, "blocks", None):
-            new_circuit.append(_rename_gates_in_block_op(op), inst.qubits, inst.clbits)
+            new_circuit.append(_rename_gates_in_block_op(op, rename), inst.qubits, inst.clbits)
         else:
             new_circuit.append(op, inst.qubits, inst.clbits)
     return new_circuit
 
 
-def _rename_gates_in_block_op(op: Instruction) -> Instruction:
+def _rename_gates_in_block_op(op: Instruction, rename: bool = True) -> Instruction:
     """Return a copy of a ``.blocks``-carrying op with each block's gates renamed."""
-    return op.replace_blocks([_rename_gates_in_circuit(block) for block in op.blocks])
+    return op.replace_blocks([_rename_gates_in_circuit(block, rename) for block in op.blocks])
 
 
 def _remap_qubits(
