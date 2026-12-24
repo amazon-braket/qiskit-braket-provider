@@ -26,13 +26,16 @@ from qiskit_braket_provider.providers.braket_annotations import (
     _BRAKET_VERBATIM_ANNOTATION_LINE,
     BraketVerbatimBox,
 )
+from qiskit_braket_provider.providers.braket_instructions import CCPRx, MeasureFF
 from qiskit_braket_provider.providers.gate_mappings import (
     _BRAKET_VERBATIM_PRAGMA_LINE,
     _CONTROL_MODIFIER_PLACEHOLDER,
     _GPHASE_PLACEHOLDER,
     _OUTPUT_VARIABLES_KEY,
     _PRAGMA_PLACEHOLDER,
+    _QISKIT_GATE_NAME_TO_BRAKET_GATE,
     _QISKIT_TO_BRAKET_SHIM,
+    _QISKIT_TO_OQ3_NAMES,
     _SHIM_CLASSES,
     BraketUGate,
 )
@@ -249,7 +252,8 @@ class RenameGates(TransformationPass):
     ``.blocks``-carrying ops so nested gates are renamed too.
 
     qiskit-ionq gates become opaque gates with their angles in radians, as Braket
-    expects. The output is only meant for Braket OpenQASM serialization.
+    expects. ``MeasureFF`` and ``CCPRx`` become opaque gates too, because the serializer
+    only writes calls to gates. The output is only meant for Braket OpenQASM serialization.
     """
 
     def run(self, dag: DAGCircuit) -> DAGCircuit:
@@ -267,12 +271,21 @@ def _braket_op(op: Instruction) -> Instruction | None:
 
     qiskit-ionq gates take angles in turns, while Braket's IonQ gates take radians. u1, u2
     and u3 become Braket's ``U``, as ``to_braket`` converts them.
+
+    Raises:
+        ExperimentalCapabilityContextError: If ``op`` is a ``MeasureFF`` or ``CCPRx`` and
+            experimental capabilities aren't enabled.
     """
     if op.name in _U_GATE_PARAMS:
         return BraketUGate(*_U_GATE_PARAMS[op.name](*op.params), label=op.label)
     if isinstance(op, _IONQ_GATES):
         params = [2 * pi * param for param in op.params]
         return Gate(op.name, op.num_qubits, params, label=op.label)
+    if isinstance(op, (MeasureFF, CCPRx)):
+        # Braket's operator raises unless experimental capabilities are enabled. The values
+        # don't matter, and it can't take Qiskit parameters, so create it with zeros.
+        _QISKIT_GATE_NAME_TO_BRAKET_GATE[op.name](*[0] * len(op.params))
+        return Gate(_QISKIT_TO_OQ3_NAMES[op.name], op.num_qubits, op.params)
     shim_cls = _shim_class_for(op)
     return _construct_shim(op, shim_cls) if shim_cls is not None else None
 

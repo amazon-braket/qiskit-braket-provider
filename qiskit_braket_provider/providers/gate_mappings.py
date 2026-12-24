@@ -340,6 +340,8 @@ _QISKIT_TO_OQ3_NAMES: dict[str, str] = {
     **_QISKIT_TO_CONTROL_PLACEHOLDER,
     "u": "U",
     _QISKIT_GLOBAL_PHASE: _GPHASE_PLACEHOLDER,
+    "MeasureFF": "measure_ff",
+    "CCPRx": "cc_prx",
 }
 
 

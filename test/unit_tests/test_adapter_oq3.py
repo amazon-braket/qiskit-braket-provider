@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 import numpy as np
 import pytest
-from qiskit import QuantumCircuit, QuantumRegister
+from qiskit import QuantumCircuit, QuantumRegister, transpile
 from qiskit.circuit import (
     BoxOp,
     ClassicalRegister,
@@ -45,6 +45,10 @@ from braket.circuits.serialization import (
     QubitReferenceType,
 )
 from braket.devices import LocalSimulator
+from braket.experimental_capabilities import EnableExperimentalCapability
+from braket.experimental_capabilities.experimental_capability_context import (
+    ExperimentalCapabilityContextError,
+)
 from braket.ir.openqasm import Program
 from qiskit_braket_provider.providers.adapter import (
     _compile_to_oq3,
@@ -55,6 +59,7 @@ from qiskit_braket_provider.providers.adapter import (
     to_oq3,
     to_qiskit,
 )
+from qiskit_braket_provider.providers.braket_instructions import CCPRx, MeasureFF
 from qiskit_braket_provider.providers.gate_mappings import _BRAKET_VERBATIM_BOX_NAME
 from qiskit_braket_provider.providers.passes import RenameGates
 from qiskit_braket_provider.providers.target import (
@@ -1134,6 +1139,98 @@ def test_to_oq3_after_rename_gates_converts_ionq_angles_once() -> None:
     oq3 = to_oq3(RenameGates()(circuit), basis_gates={"gpi"})
 
     assert Circuit.from_ir(oq3) == Circuit().gpi(0, np.pi / 2)
+
+
+def _classical_control_circuit(angle: float | Parameter) -> QuantumCircuit:
+    circuit = QuantumCircuit(1)
+    circuit.append(MeasureFF(feedback_key=2), [0])
+    circuit.append(CCPRx(angle, 0.5, feedback_key=2), [0])
+    return circuit
+
+
+@pytest.mark.parametrize(
+    ("angle", "declaration", "written"),
+    [(0.25, "", "0.25"), (Parameter("a"), "input float a;\n", "a")],
+    ids=["number", "parameter"],
+)
+def test_to_oq3_iqm_classical_control(
+    angle: float | Parameter, declaration: str, written: str
+) -> None:
+    with EnableExperimentalCapability():
+        oq3 = to_oq3(_classical_control_circuit(angle))
+
+    assert oq3 == (
+        f"OPENQASM 3.0;\n{declaration}qubit[1] q;\n"
+        f"measure_ff(2) q[0];\ncc_prx({written}, 0.5, 2) q[0];"
+    )
+
+
+@pytest.mark.parametrize(
+    "operation", [MeasureFF(0), CCPRx(0.25, 0.5, 0)], ids=["MeasureFF", "CCPRx"]
+)
+def test_to_oq3_iqm_classical_control_needs_experimental_capability(
+    operation: Instruction,
+) -> None:
+    circuit = QuantumCircuit(1)
+    circuit.append(operation, [0])
+
+    with pytest.raises(ExperimentalCapabilityContextError, match=operation.name):
+        to_oq3(circuit)
+
+
+def test_compile_to_oq3_iqm_classical_control_on_device() -> None:
+    """A device with these gates gets them in the verbatim box, on its own qubit labels."""
+    device = mock_iqm_device()
+    device.properties.paradigm.nativeGateSet = ["prx", "cz", "cc_prx", "measure_ff"]
+    circuit = QuantumCircuit(1, 1)
+    circuit.r(np.pi, 0, 0)
+    circuit.append(MeasureFF(feedback_key=0), [0])
+    circuit.append(CCPRx(np.pi, 0.0, feedback_key=0), [0])
+    circuit.measure(0, 0)
+    circuit = transpile(circuit, optimization_level=0, initial_layout=[2])
+
+    with EnableExperimentalCapability():
+        oq3 = compile_to_oq3(circuit, braket_device=device, verbatim=True)
+
+    assert oq3 == (
+        "OPENQASM 3.0;\n"
+        "bit[1] b;\n"
+        "#pragma braket verbatim\n"
+        "box {\n"
+        "prx(3.141592653589793, 0.0) $3;\n"
+        "measure_ff(0) $3;\n"
+        "cc_prx(3.141592653589793, 0.0, 0) $3;\n"
+        "b[0] = measure $3;\n"
+        "}"
+    )
+
+
+def test_compile_to_oq3_iqm_classical_control_outside_target_raises() -> None:
+    with (
+        EnableExperimentalCapability(),
+        pytest.raises(ValueError, match=r"Gates \['CCPRx', 'MeasureFF'\] are not in the basis"),
+    ):
+        compile_to_oq3(
+            _classical_control_circuit(0.25), braket_device=mock_iqm_device(), verbatim=True
+        )
+
+
+def test_to_oq3_accepts_ionq_zz_when_basis_has_rzz() -> None:
+    """IonQ targets list Braket's zz as rzz, and qiskit-ionq names its own gate zz."""
+    circuit = QuantumCircuit(2)
+    circuit.append(ionq_gates.ZZGate(0.25), [0, 1])
+
+    oq3 = to_oq3(circuit, basis_gates=["gpi", "gpi2", "rzz"])
+
+    assert oq3 == "OPENQASM 3.0;\nqubit[2] q;\nzz(1.5707963267948966) q[0], q[1];"
+
+
+def test_to_oq3_rejects_ionq_zz_when_basis_lacks_rzz() -> None:
+    circuit = QuantumCircuit(2)
+    circuit.append(ionq_gates.ZZGate(0.25), [0, 1])
+
+    with pytest.raises(ValueError, match=r"Gates \['zz'\] are not in the basis gate set"):
+        to_oq3(circuit, basis_gates=["gpi", "gpi2", "ms"])
 
 
 def test_to_oq3_condition_on_one_bit_register() -> None:
