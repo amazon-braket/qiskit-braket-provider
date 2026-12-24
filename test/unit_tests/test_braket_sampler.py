@@ -87,9 +87,6 @@ class TestBraketSampler(TestCase):
         )
         self.assertEqual(device.run_batch.call_args.kwargs, {"shots": -1})
 
-    @pytest.mark.xfail(
-        raises=ValueError, strict=True, reason="Multiple quantum registers aren't supported yet"
-    )
     def test_run_local_multiple_registers(self):
         """Tests that correct results are returned for circuits with multiple registers"""
         circuit = QuantumCircuit(

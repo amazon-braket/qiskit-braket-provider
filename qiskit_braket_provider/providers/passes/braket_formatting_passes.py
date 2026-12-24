@@ -14,6 +14,7 @@ from qiskit.circuit import (
     Instruction,
     Measure,
     QuantumCircuit,
+    QuantumRegister,
 )
 from qiskit.circuit.classical import expr
 from qiskit.converters import circuit_to_dag, dag_to_circuit
@@ -95,6 +96,27 @@ class MarkOutputRegisters(TransformationPass):
         return dag
 
 
+class ConsolidateQubits(TransformationPass):
+    """Replace multiple quantum registers with one, because Braket supports at most one.
+
+    The new register holds the circuit's qubits in circuit order, so qubit ``i`` of the
+    circuit is element ``i`` of the register. Circuits with fewer than two quantum
+    registers are unchanged.
+
+    The register is named ``"q"``, or the first of ``"q0"``, ``"q1"``, ... that isn't the
+    name of a classical register.
+    """
+
+    def run(self, dag: DAGCircuit) -> DAGCircuit:
+        """Consolidate the quantum registers into a single register."""
+        if len(dag.qregs) < 2:
+            return dag
+        dag.remove_qregs(*dag.qregs.values())
+        name = _free_register_name("q", set(dag.cregs))
+        dag.add_qreg(QuantumRegister(name=name, bits=list(dag.qubits)))
+        return dag
+
+
 class ConsolidateClbits(TransformationPass):
     """Expose every plain Clbit under a single ClassicalRegister named ``"b"``.
 
@@ -138,7 +160,7 @@ class ConsolidateClbits(TransformationPass):
         plain = [bit for bit in dag.clbits if bit not in kept_bits]
         if plain:
             taken = output_names | set(dag.qregs)
-            dag.add_creg(ClassicalRegister(name=_plain_register_name(taken), bits=plain))
+            dag.add_creg(ClassicalRegister(name=_free_register_name("b", taken), bits=plain))
         return dag
 
 
@@ -188,14 +210,14 @@ def _condition_on_bits(op: Instruction, squashed: set[ClassicalRegister]) -> Ins
     return new_op
 
 
-def _plain_register_name(taken: set) -> str:
-    """Return ``"b"``, or the first ``"b<i>"`` not in ``taken``."""
-    if "b" not in taken:
-        return "b"
+def _free_register_name(prefix: str, taken: set) -> str:
+    """Return ``prefix``, or the first ``"<prefix><i>"`` not in ``taken``."""
+    if prefix not in taken:
+        return prefix
     i = 0
-    while f"b{i}" in taken:
+    while f"{prefix}{i}" in taken:
         i += 1
-    return f"b{i}"
+    return f"{prefix}{i}"
 
 
 class WrapInVerbatimBox(TransformationPass):

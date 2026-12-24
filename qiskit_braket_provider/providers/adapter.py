@@ -70,6 +70,7 @@ from qiskit_braket_provider.providers.gate_mappings import (
 )
 from qiskit_braket_provider.providers.passes import (
     ConsolidateClbits,
+    ConsolidateQubits,
     MarkOutputRegisters,
     RenameGates,
     WrapInVerbatimBox,
@@ -817,8 +818,8 @@ def to_oq3(
 ) -> str:
     """Convert a compiled Qiskit QuantumCircuit to a Braket-compatible OpenQASM 3 string.
 
-    This function applies OQ3-preparation passes (classical bit consolidation,
-    optional verbatim wrapping) and serializes the circuit to OpenQASM 3 with
+    This function applies OQ3-preparation passes (quantum register and classical bit
+    consolidation, optional verbatim wrapping) and serializes the circuit to OpenQASM 3 with
     Braket-compatible gate names and qubit addressing.
 
     Args:
@@ -896,6 +897,7 @@ def to_oq3(
     pm = PassManager()
     if output_registers:
         pm.append(MarkOutputRegisters(output_registers))
+    pm.append(ConsolidateQubits())
     pm.append(ConsolidateClbits())
     if should_wrap_verbatim:
         pm.append(WrapInVerbatimBox(include_measurement=include_measurement_in_verbatim))
