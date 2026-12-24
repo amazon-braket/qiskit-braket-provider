@@ -48,6 +48,8 @@ _GPHASE_PLACEHOLDER_RE = re.compile(rf"^{_GPHASE_PLACEHOLDER}\((.*)\) ;$")
 _PRAGMA_PLACEHOLDER_RE = re.compile(rf"^{_PRAGMA_PLACEHOLDER}(\d+) (.*);$")
 _LOOSE_QUBIT_DECL_RE = re.compile(r"^qubit\s+_qubit\d+;\n?", re.MULTILINE)
 _LOOSE_QUBIT_RE = re.compile(r"\b_qubit(\d+)\b")
+# The feedback key is the last argument of both; Qiskit 2.2 writes it as a float, such as 2.0.
+_FLOAT_FEEDBACK_KEY_RE = re.compile(r"^((?:measure_ff|cc_prx)\((?:.*, )?\d+)\.0\)")
 _OUTPUT_DECL_RE = re.compile(r"^output bit\[\d+\] (\w+);$", re.MULTILINE)
 
 _IONQ_GATES = (ionq_gates.GPIGate, ionq_gates.GPI2Gate, ionq_gates.MSGate, ionq_gates.ZZGate)
@@ -491,6 +493,7 @@ def _normalize_formatting(
     - Rewrites the controlled-gate placeholders written for Braket's ``ctrl``
       modifier, such as ``_braket_ctrl1_h``, as ``ctrl @ h``
     - Rewrites the ``gphase`` placeholder, ``_braket_gphase(θ) ;``, as ``gphase(θ);``
+    - Writes the feedback key of ``measure_ff`` and ``cc_prx`` as an integer, as Braket requires
     - Rewrites each pragma placeholder, ``_braket_pragma<i>``, as ``pragmas[i]``
     - Removes empty lines
 
@@ -504,6 +507,7 @@ def _normalize_formatting(
         line = raw_line.lstrip().replace("float[64]", "float")
         line = _CONTROL_PLACEHOLDER_RE.sub(_control_modifier, line)
         line = _GPHASE_PLACEHOLDER_RE.sub(r"gphase(\1);", line)
+        line = _FLOAT_FEEDBACK_KEY_RE.sub(r"\1)", line)
         line = _PRAGMA_PLACEHOLDER_RE.sub(lambda match: _pragma_line(match, pragmas), line)
         if _BRAKET_VERBATIM_ANNOTATION_LINE.match(line):
             lines.append(_BRAKET_VERBATIM_PRAGMA_LINE)
