@@ -1288,16 +1288,14 @@ def test_to_oq3_rename_gates_false_in_control_flow_block() -> None:
 
 
 @pytest.mark.parametrize(
-    ("basis_gates", "error", "match"),
-    [(None, TypeError, "basis_gates is required"), (["u"], ValueError, r"\['u1'\]")],
+    ("basis_gates", "match"),
+    [(None, "basis_gates is required"), (["u"], r"\['u1'\]")],
     ids=["no_basis_gates", "u1_not_in_basis"],
 )
-def test_to_oq3_rename_gates_false_rejects(
-    basis_gates: list[str] | None, error: type[Exception], match: str
-) -> None:
+def test_to_oq3_rename_gates_false_rejects(basis_gates: list[str] | None, match: str) -> None:
     """Without renaming, basis_gates is required and u1 is not allowed as u."""
     circuit = QuantumCircuit(1)
     circuit.append(U1Gate(0.1), [0])
 
-    with pytest.raises(error, match=match):
+    with pytest.raises(ValueError, match=match):
         to_oq3(circuit, basis_gates=basis_gates, rename_gates=False)

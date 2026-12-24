@@ -861,14 +861,14 @@ def to_oq3(
             run; transpile the circuit to the basis gates first.
             Also raised if the circuit has no classical register named in
             ``output_registers``, or if an output register's name clashes with an
-            OpenQASM gate or keyword, such as ``z``.
+            OpenQASM gate or keyword, such as ``z``. Also raised if ``rename_gates``
+            is ``False`` and ``basis_gates`` is ``None``.
         TypeError: If ``output_registers`` is a single string instead of a sequence.
-            Also raised if ``rename_gates`` is ``False`` and ``basis_gates`` is ``None``.
     """
     if not rename_gates and basis_gates is None:
-        raise TypeError(
-            "basis_gates is required when rename_gates is False, because the default "
-            "basis gates are Braket's."
+        raise ValueError(
+            "basis_gates is required when rename_gates is False. Pass the device's "
+            "supported gates by their Qiskit names, such as ['h', 'cx']."
         )
     physical_qubits = _physical_qubits(circuit)
     if qubit_labels is not None and physical_qubits is not None:
