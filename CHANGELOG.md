@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.30.5 (2026-12-24)
+
+### Bug Fixes and Other Changes
+
+ * rename gates box for loop
+ * Update gate mappings to support reset
+
 ## v0.30.4 (2026-12-23)
 
 ### Bug Fixes and Other Changes
