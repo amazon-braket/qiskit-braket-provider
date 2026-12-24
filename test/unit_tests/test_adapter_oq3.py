@@ -1237,6 +1237,29 @@ def test_compile_to_oq3_target_with_reset_keeps_reset_statement() -> None:
     assert "reset q[1];" in oq3
 
 
+def test_to_oq3_verbatim_for_loop_using_loop_variable_has_no_gate_definitions() -> None:
+    """A verbatim-wrapped for loop body using the loop variable keeps Braket gate names."""
+    qc = QuantumCircuit(2)
+    with qc.for_loop(range(2), Parameter("i")) as i:
+        qc.r(i, 0, 0)
+        qc.rzz(i, 0, 1)
+
+    oq3 = to_oq3(qc, basis_gates={"r", "rzz"}, should_wrap_verbatim=True)
+    assert "gate " not in oq3
+    assert "prx(i, 0.0) q[0];" in oq3
+    assert "zz(i) q[0], q[1];" in oq3
+
+
+def test_compile_to_oq3_reset_on_sims() -> None:
+    """Test that a simulator with the 'reset' operation works."""
+    source = "OPENQASM 3.0;\nqubit[1] q;\nreset q[0];\n"
+    sim = LocalSimulator()
+    if "reset" not in sim.properties.action["braket.ir.openqasm.program"].supportedOperations:
+        pytest.skip("Simulator does not publish reset in supportedOperations.")
+    result = compile_to_oq3(source, braket_device=sim)
+    assert "reset" in result
+
+
 @pytest.mark.parametrize("verbatim", [False, True])
 def test_to_oq3_rename_gates_false_keeps_qiskit_names(verbatim: bool) -> None:
     """Without renaming, gates keep their Qiskit names and arguments, in a verbatim box too."""

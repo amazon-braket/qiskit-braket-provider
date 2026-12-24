@@ -333,7 +333,12 @@ def _rename_gates_in_circuit(circuit: QuantumCircuit, rename: bool = True) -> Qu
         if (braket_op := _braket_op(op, rename)) is not None:
             new_circuit.append(braket_op, inst.qubits, inst.clbits)
         elif getattr(op, "blocks", None):
-            new_circuit.append(_rename_gates_in_block_op(op, rename), inst.qubits, inst.clbits)
+            # By default, the `append` method will copy `for` loops that have a loop variable.
+            # The copy turns the renamed gates back into standard Qiskit gates. `copy=False`
+            # prevents it.
+            new_circuit.append(
+                _rename_gates_in_block_op(op, rename), inst.qubits, inst.clbits, copy=False
+            )
         else:
             new_circuit.append(op, inst.qubits, inst.clbits)
     return new_circuit
