@@ -46,6 +46,7 @@ from qiskit_braket_provider.providers.braket_annotations import (
     _BRAKET_ANNOTATION_HANDLERS,
     BraketVerbatimBox,
 )
+from qiskit_braket_provider.providers.braket_instructions import CCPRx, MeasureFF
 from qiskit_braket_provider.providers.compilation import (
     _CompilationContext,  # ruff:ignore[unused-import]
     _compile,
@@ -196,11 +197,14 @@ def _is_iqm_target(target: Target | None) -> bool:
 
 
 def _gate_names(circuit: QuantumCircuit) -> set[str]:
-    """Return the names of all gates in ``circuit``, including those in nested blocks."""
+    """Return the names of all gates in ``circuit``, including those in nested blocks.
+
+    ``MeasureFF`` and ``CCPRx`` count as gates, although they aren't ``Gate`` subclasses.
+    """
     names: set[str] = set()
     for instr in circuit.data:
         op = instr.operation
-        if isinstance(op, Gate):
+        if isinstance(op, (Gate, MeasureFF, CCPRx)):
             names.add(op.name)
         for block in getattr(op, "blocks", ()):
             names |= _gate_names(block)
@@ -884,9 +888,14 @@ def to_oq3(
     circuit, pragmas = _replace_pragma_ops(circuit, pragma_ops)
 
     # Check before RenameGates, while every gate still has its Qiskit name. u1, u2 and u3
-    # are allowed when u is, because RenameGates writes all four as U.
+    # are allowed when u is, because RenameGates writes all four as U. Likewise, qiskit-ionq's
+    # zz is allowed when rzz is, because both are written as Braket's zz.
     placeholders = [f"{_PRAGMA_PLACEHOLDER}{i}" for i in range(len(pragmas))]
-    allowed = {*basis_gates, *placeholders, *(_ADDITIONAL_U_GATES if "u" in basis_gates else ())}
+    allowed = {*basis_gates, *placeholders}
+    if "u" in basis_gates:
+        allowed |= _ADDITIONAL_U_GATES
+    if "rzz" in basis_gates:
+        allowed.add("zz")
     if unsupported := sorted(_gate_names(circuit) - allowed - _NON_GATE_TARGET_OPS):
         raise ValueError(
             f"Gates {unsupported} are not in the basis gate set and cannot be "

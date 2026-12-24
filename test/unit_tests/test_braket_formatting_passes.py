@@ -820,6 +820,21 @@ def test_normalize_formatting(
     _assert_contents(_normalize_formatting(source, output_names), expected_present, expected_absent)
 
 
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("measure_ff(2.0) $3;", "measure_ff(2) $3;"),
+        ("cc_prx(1.0, 0.5, 10.0) $3;", "cc_prx(1.0, 0.5, 10) $3;"),
+        ("cc_prx(a, 2.0, 0) $3;", "cc_prx(a, 2.0, 0) $3;"),
+        ("prx(1.0, 2.0) $3;", "prx(1.0, 2.0) $3;"),
+    ],
+    ids=["measure_ff", "cc_prx", "already_integer", "other_gate"],
+)
+def test_normalize_formatting_writes_integer_feedback_keys(line: str, expected: str) -> None:
+    """Only the feedback key changes; Qiskit 2.2 exports it as a float."""
+    assert _normalize_formatting(line) == expected
+
+
 def test_post_process_oq3() -> None:
     """The two helpers compose to yield remap + normalize on a single source."""
     source = "OPENQASM 3.0;\ninput float[64] theta;\nbit[2] c;\nqubit[2] q;\ncnot q[0], q[1];\n"

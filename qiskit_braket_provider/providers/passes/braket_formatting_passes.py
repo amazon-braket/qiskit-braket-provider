@@ -26,13 +26,16 @@ from qiskit_braket_provider.providers.braket_annotations import (
     _BRAKET_VERBATIM_ANNOTATION_LINE,
     BraketVerbatimBox,
 )
+from qiskit_braket_provider.providers.braket_instructions import CCPRx, MeasureFF
 from qiskit_braket_provider.providers.gate_mappings import (
     _BRAKET_VERBATIM_PRAGMA_LINE,
     _CONTROL_MODIFIER_PLACEHOLDER,
     _GPHASE_PLACEHOLDER,
     _OUTPUT_VARIABLES_KEY,
     _PRAGMA_PLACEHOLDER,
+    _QISKIT_GATE_NAME_TO_BRAKET_GATE,
     _QISKIT_TO_BRAKET_SHIM,
+    _QISKIT_TO_OQ3_NAMES,
     _SHIM_CLASSES,
     BraketUGate,
 )
@@ -45,6 +48,8 @@ _GPHASE_PLACEHOLDER_RE = re.compile(rf"^{_GPHASE_PLACEHOLDER}\((.*)\) ;$")
 _PRAGMA_PLACEHOLDER_RE = re.compile(rf"^{_PRAGMA_PLACEHOLDER}(\d+) (.*);$")
 _LOOSE_QUBIT_DECL_RE = re.compile(r"^qubit\s+_qubit\d+;\n?", re.MULTILINE)
 _LOOSE_QUBIT_RE = re.compile(r"\b_qubit(\d+)\b")
+# The feedback key is the last argument of both; Qiskit 2.2 writes it as a float, such as 2.0.
+_FLOAT_FEEDBACK_KEY_RE = re.compile(r"^((?:measure_ff|cc_prx)\((?:.*, )?\d+)\.0\)")
 _OUTPUT_DECL_RE = re.compile(r"^output bit\[\d+\] (\w+);$", re.MULTILINE)
 
 _IONQ_GATES = (ionq_gates.GPIGate, ionq_gates.GPI2Gate, ionq_gates.MSGate, ionq_gates.ZZGate)
@@ -249,7 +254,8 @@ class RenameGates(TransformationPass):
     ``.blocks``-carrying ops so nested gates are renamed too.
 
     qiskit-ionq gates become opaque gates with their angles in radians, as Braket
-    expects. The output is only meant for Braket OpenQASM serialization.
+    expects. ``MeasureFF`` and ``CCPRx`` become opaque gates too, because the serializer
+    only writes calls to gates. The output is only meant for Braket OpenQASM serialization.
     """
 
     def run(self, dag: DAGCircuit) -> DAGCircuit:
@@ -267,12 +273,21 @@ def _braket_op(op: Instruction) -> Instruction | None:
 
     qiskit-ionq gates take angles in turns, while Braket's IonQ gates take radians. u1, u2
     and u3 become Braket's ``U``, as ``to_braket`` converts them.
+
+    Raises:
+        ExperimentalCapabilityContextError: If ``op`` is a ``MeasureFF`` or ``CCPRx`` and
+            experimental capabilities aren't enabled.
     """
     if op.name in _U_GATE_PARAMS:
         return BraketUGate(*_U_GATE_PARAMS[op.name](*op.params), label=op.label)
     if isinstance(op, _IONQ_GATES):
         params = [2 * pi * param for param in op.params]
         return Gate(op.name, op.num_qubits, params, label=op.label)
+    if isinstance(op, (MeasureFF, CCPRx)):
+        # Braket's operator raises unless experimental capabilities are enabled. The values
+        # don't matter, and it can't take Qiskit parameters, so create it with zeros.
+        _QISKIT_GATE_NAME_TO_BRAKET_GATE[op.name](*[0] * len(op.params))
+        return Gate(_QISKIT_TO_OQ3_NAMES[op.name], op.num_qubits, op.params)
     shim_cls = _shim_class_for(op)
     return _construct_shim(op, shim_cls) if shim_cls is not None else None
 
@@ -478,6 +493,7 @@ def _normalize_formatting(
     - Rewrites the controlled-gate placeholders written for Braket's ``ctrl``
       modifier, such as ``_braket_ctrl1_h``, as ``ctrl @ h``
     - Rewrites the ``gphase`` placeholder, ``_braket_gphase(θ) ;``, as ``gphase(θ);``
+    - Writes the feedback key of ``measure_ff`` and ``cc_prx`` as an integer, as Braket requires
     - Rewrites each pragma placeholder, ``_braket_pragma<i>``, as ``pragmas[i]``
     - Removes empty lines
 
@@ -491,6 +507,7 @@ def _normalize_formatting(
         line = raw_line.lstrip().replace("float[64]", "float")
         line = _CONTROL_PLACEHOLDER_RE.sub(_control_modifier, line)
         line = _GPHASE_PLACEHOLDER_RE.sub(r"gphase(\1);", line)
+        line = _FLOAT_FEEDBACK_KEY_RE.sub(r"\1)", line)
         line = _PRAGMA_PLACEHOLDER_RE.sub(lambda match: _pragma_line(match, pragmas), line)
         if _BRAKET_VERBATIM_ANNOTATION_LINE.match(line):
             lines.append(_BRAKET_VERBATIM_PRAGMA_LINE)
