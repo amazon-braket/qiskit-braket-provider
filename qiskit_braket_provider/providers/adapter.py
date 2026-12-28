@@ -814,6 +814,7 @@ def to_oq3(
     should_wrap_verbatim: bool = False,
     include_measurement_in_verbatim: bool = False,
     output_registers: Sequence[str] = (),
+    rename_gates: bool = True,
 ) -> str:
     """Convert a compiled Qiskit QuantumCircuit to a Braket-compatible OpenQASM 3 string.
 
@@ -827,11 +828,11 @@ def to_oq3(
             since ``to_oq3`` runs it and the renamed gates fail the basis check.
             Circuits already renamed to Braket names are not supported.
         basis_gates: Gate names to treat as basis gates during serialization.
-            These must be **Qiskit** gate names, such as ``"r"`` and ``"rzz"``; the
-            function renames them to Braket names (``prx``, ``zz``) itself. Braket
-            names such as ``"prx"`` are not recognized, so a circuit of standard
-            Qiskit gates raises ``ValueError`` against them. If ``None``, defaults
-            to the full set of Braket-supported gates.
+            These must be **Qiskit** gate names, such as ``"r"`` and ``"rzz"``; with
+            ``rename_gates``, the function renames them to Braket names (``prx``,
+            ``zz``) itself. Braket names such as ``"prx"`` are not recognized, so a
+            circuit of standard Qiskit gates raises ``ValueError`` against them. If
+            ``None``, defaults to the full set of Braket-supported gates.
         qubit_labels: Physical qubit indices for the target device. If provided,
             virtual qubits are remapped to physical qubit notation (``$0``, ``$1``, etc.).
             Ignored, with a warning, for ``to_qiskit`` output of a program on physical
@@ -842,6 +843,13 @@ def to_oq3(
             is ``True``. Default: ``False``.
         output_registers: Names of classical registers to declare as OpenQASM
             output variables. Default: ``()``.
+        rename_gates: Whether to write gates by their Braket names, such as ``cnot``
+            for ``cx``, with u1, u2 and u3 written as ``U`` and allowed when ``u`` is a
+            basis gate. Set it to ``False`` for a device whose supported operations use
+            Qiskit's gate names, such as ``cx``; gates then keep their Qiskit names,
+            ``basis_gates`` is required, and u1, u2 and u3 are only allowed when they
+            are in ``basis_gates``. A global phase is written as ``gphase`` either
+            way. Default: ``True``.
 
     Returns:
         An OpenQASM 3 string compatible with Amazon Braket.
@@ -853,9 +861,15 @@ def to_oq3(
             run; transpile the circuit to the basis gates first.
             Also raised if the circuit has no classical register named in
             ``output_registers``, or if an output register's name clashes with an
-            OpenQASM gate or keyword, such as ``z``.
+            OpenQASM gate or keyword, such as ``z``. Also raised if ``rename_gates``
+            is ``False`` and ``basis_gates`` is ``None``.
         TypeError: If ``output_registers`` is a single string instead of a sequence.
     """
+    if not rename_gates and basis_gates is None:
+        raise ValueError(
+            "basis_gates is required when rename_gates is False. Pass the device's "
+            "supported gates by their Qiskit names, such as ['h', 'cx']."
+        )
     physical_qubits = _physical_qubits(circuit)
     if qubit_labels is not None and physical_qubits is not None:
         warnings.warn(
@@ -886,7 +900,8 @@ def to_oq3(
     # Check before RenameGates, while every gate still has its Qiskit name. u1, u2 and u3
     # are allowed when u is, because RenameGates writes all four as U.
     placeholders = [f"{_PRAGMA_PLACEHOLDER}{i}" for i in range(len(pragmas))]
-    allowed = {*basis_gates, *placeholders, *(_ADDITIONAL_U_GATES if "u" in basis_gates else ())}
+    u_aliases = _ADDITIONAL_U_GATES if rename_gates and "u" in basis_gates else ()
+    allowed = {*basis_gates, *placeholders, *u_aliases}
     if unsupported := sorted(_gate_names(circuit) - allowed - _NON_GATE_TARGET_OPS):
         raise ValueError(
             f"Gates {unsupported} are not in the basis gate set and cannot be "
@@ -899,15 +914,21 @@ def to_oq3(
     pm.append(ConsolidateClbits())
     if should_wrap_verbatim:
         pm.append(WrapInVerbatimBox(include_measurement=include_measurement_in_verbatim))
-    pm.append(RenameGates())
+    pm.append(RenameGates(rename=rename_gates))
     circuit = pm.run(circuit)
 
     # basis_gates arrives as Qiskit names; RenameGates has already substituted
     # shims for renameable gates, so translate to the names the shims carry.
+    # The global phase is written as gphase either way.
+    oq3_names = (
+        _QISKIT_TO_OQ3_NAMES
+        if rename_gates
+        else {_QISKIT_GLOBAL_PHASE: _QISKIT_TO_OQ3_NAMES[_QISKIT_GLOBAL_PHASE]}
+    )
     basis_gates = [
         translated
         for g in basis_gates
-        if (translated := _QISKIT_TO_OQ3_NAMES.get(g, g)) not in _NON_GATE_TARGET_OPS
+        if (translated := oq3_names.get(g, g)) not in _NON_GATE_TARGET_OPS
     ]
     basis_gates += placeholders
 
