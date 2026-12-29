@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.31.0 (2026-12-29)
+
+### Features
+
+ * to_oq3 rename gates
+
 ## v0.30.5 (2026-12-24)
 
 ### Bug Fixes and Other Changes
