@@ -56,7 +56,7 @@ from qiskit_braket_provider.providers.adapter import (
     to_qiskit,
 )
 from qiskit_braket_provider.providers.gate_mappings import _BRAKET_VERBATIM_BOX_NAME
-from qiskit_braket_provider.providers.passes import RenameGates
+from qiskit_braket_provider.providers.passes import ConsolidateQubits, RenameGates
 from qiskit_braket_provider.providers.target import (
     aws_device_to_target,
     native_angle_restrictions,
@@ -853,6 +853,80 @@ def test_to_oq3_keeps_hand_built_loose_qubits_virtual() -> None:
 def test_to_oq3_register_with_loose_qubit_and_labels_raises() -> None:
     with pytest.raises(ValueError, match="does not match the circuit's qubit count"):
         to_oq3(_register_and_loose_qubit_circuit(), qubit_labels=[5, 6, 7])
+
+
+def _two_register_circuit(*creg_names: str) -> QuantumCircuit:
+    """A circuit on two quantum registers, with a one-bit classical register per name."""
+    circuit = QuantumCircuit(
+        QuantumRegister(1, "a"),
+        QuantumRegister(2, "b"),
+        *(ClassicalRegister(1, name) for name in creg_names),
+    )
+    circuit.h(0)
+    circuit.cx(0, 2)
+    circuit.measure(2, 0)
+    return circuit
+
+
+@pytest.mark.parametrize(
+    ("creg_names", "expected"),
+    [(["c"], "q"), (["q"], "q0"), (["q", "q0"], "q1")],
+    ids=["free", "q_taken", "q_and_q0_taken"],
+)
+def test_to_oq3_consolidates_quantum_registers(creg_names: list[str], expected: str) -> None:
+    """Several quantum registers become one, whose name no classical register has."""
+    assert to_oq3(_two_register_circuit(*creg_names)) == (
+        "OPENQASM 3.0;\n"
+        f"bit[{len(creg_names)}] b;\n"
+        f"qubit[3] {expected};\n"
+        f"h {expected}[0];\n"
+        f"cnot {expected}[0], {expected}[2];\n"
+        f"b[0] = measure {expected}[2];"
+    )
+
+
+def test_to_oq3_consolidated_register_does_not_clash_with_output_register() -> None:
+    assert to_oq3(_two_register_circuit("q"), output_registers=["q"]) == (
+        "OPENQASM 3.0;\n"
+        "output bit[1] q;\n"
+        "qubit[3] q0;\n"
+        "h q0[0];\n"
+        "cnot q0[0], q0[2];\n"
+        "q[0] = measure q0[2];"
+    )
+
+
+@pytest.mark.parametrize("verbatim", [False, True], ids=["plain", "verbatim"])
+def test_to_oq3_multiple_quantum_registers_with_qubit_labels(verbatim: bool) -> None:
+    """Each label applies to the qubit at its index in the circuit, across registers."""
+    oq3 = to_oq3(_two_register_circuit("c"), qubit_labels=[5, 0, 7], should_wrap_verbatim=verbatim)
+
+    _assert_contents(oq3, ["h $5;", "cnot $5, $7;", "b[0] = measure $7;"], ["qubit["])
+
+
+def test_to_oq3_condition_across_quantum_registers(sim: LocalSimulator) -> None:
+    """Qubits in control-flow blocks are written with the consolidated register."""
+    circuit = QuantumCircuit(
+        QuantumRegister(1, "a"), QuantumRegister(2, "b"), ClassicalRegister(3, "c")
+    )
+    circuit.x(0)
+    circuit.measure(0, 0)
+    with circuit.if_test((circuit.clbits[0], 1)):
+        circuit.x(2)
+        circuit.cx(2, 0)
+    circuit.measure([1, 2], [1, 2])
+
+    oq3 = to_oq3(circuit)
+
+    _assert_contents(oq3, ["qubit[3] q;", "if (b[0]) {\nx q[2];\ncnot q[2], q[0];\n}"], [])
+    assert sim.run(Program(source=oq3), shots=10).result().measurement_counts == {"101": 10}
+
+
+def test_consolidate_qubits_keeps_single_register() -> None:
+    circuit = QuantumCircuit(QuantumRegister(2, "a"))
+    circuit.cx(0, 1)
+
+    assert ConsolidateQubits()(circuit) == circuit
 
 
 @pytest.mark.parametrize(

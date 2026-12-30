@@ -90,8 +90,8 @@ def combine_dicts(dict1: dict[str, float], dict2: dict[str, float]) -> dict[str,
 
 
 def _two_register_circuit() -> QuantumCircuit:
-    circuit = QuantumCircuit(QuantumRegister(1, "a"), QuantumRegister(1, "b"))
-    circuit.h(0)
+    circuit = QuantumCircuit(QuantumRegister(1, "a"), QuantumRegister(2, "b"))
+    circuit.x(0)
     circuit.cx(0, 1)
     circuit.measure_all()
     return circuit
@@ -861,20 +861,17 @@ def test_local_backend_run_writes_each_measurement_to_its_clbit():
     assert counts == {"100": 10}
 
 
-@pytest.mark.parametrize(
-    ("circuit_factory", "shots", "match"),
-    [
-        (_two_register_circuit, 10, "Braket does not support multiple quantum registers"),
-        (_measured_circuit, 0, "can't return a state vector"),
-    ],
-    ids=["multiple_quantum_registers", "measurements_with_zero_shots"],
-)
-def test_local_backend_run_rejects_unsupported_circuits(
-    circuit_factory: Callable[[], QuantumCircuit], shots: int, match: str
-) -> None:
-    """Circuits the local backend can't run raise before any task is created."""
-    with pytest.raises(ValueError, match=match):
-        BraketLocalBackend().run(circuit_factory(), shots=shots)
+def test_local_backend_run_multiple_quantum_registers() -> None:
+    """Qubits of all quantum registers are measured in circuit order."""
+    counts = BraketLocalBackend().run(_two_register_circuit(), shots=10).result().get_counts()
+
+    assert counts == {"011": 10}
+
+
+def test_local_backend_run_rejects_measurements_with_zero_shots() -> None:
+    """A measured circuit can't return a state vector, so it raises before any task is created."""
+    with pytest.raises(ValueError, match="can't return a state vector"):
+        BraketLocalBackend().run(_measured_circuit(), shots=0)
 
 
 def test_aws_backend_native_run_rejects_disallowed_native_angle():
